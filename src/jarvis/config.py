@@ -1,0 +1,32 @@
+"""All of Jarvis's settings in one typed object.
+
+Values come from (highest priority first):
+1. Environment variables, e.g. JARVIS_MODEL=llama3.2:3b
+2. A `.env` file in the project folder
+3. The defaults written below
+
+Keeping settings out of the code means you can switch models or servers
+without editing Python, a rule real companies follow ("12-factor apps").
+"""
+
+from functools import lru_cache
+
+from pydantic import HttpUrl
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Typed settings. Pydantic checks each value, so a typo fails loudly at startup."""
+
+    model_config = SettingsConfigDict(env_prefix="JARVIS_", env_file=".env", extra="ignore")
+
+    ollama_url: HttpUrl = HttpUrl("http://localhost:11434")
+    model: str = "qwen2.5:7b"
+    log_level: str = "INFO"
+    request_timeout_s: float = 120.0
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Build the settings once and reuse them everywhere (cached)."""
+    return Settings()
