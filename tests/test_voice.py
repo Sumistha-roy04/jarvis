@@ -130,3 +130,48 @@ def test_quiet_model_downloads_silences_hugging_face(monkeypatch: pytest.MonkeyP
     assert os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] == "1"
     assert os.environ["HF_HUB_VERBOSITY"] == "error"
     assert logging.getLogger("huggingface_hub").level == logging.ERROR
+
+
+# ----- Windows speech -----
+
+
+def test_windows_rate_maps_words_per_minute() -> None:
+    from jarvis.voice.tts import windows_rate
+
+    assert windows_rate(180) == 0
+    assert windows_rate(220) == 2
+    assert windows_rate(10) == -8
+    assert windows_rate(1000) == 10
+
+
+def test_windows_speaker_sends_text_on_stdin_not_in_command() -> None:
+    from typing import Any
+
+    from jarvis.voice.tts import WindowsSpeaker
+
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def fake_run(command: list[str], **kwargs: Any) -> None:
+        calls.append((command, kwargs))
+
+    speak = WindowsSpeaker(rate=180, run=fake_run)
+    speak('**Hello** "Sumi"; Remove-Item C:\\ -Recurse')
+    speak("   ")  # nothing to say -> no process started
+
+    assert len(calls) == 1
+    command, kwargs = calls[0]
+    assert command[0] == "powershell"
+    assert "Sumi" not in " ".join(command)  # the reply never becomes code
+    assert "$voice.Rate = 0" in command[-1]
+    assert kwargs["input"] == 'Hello "Sumi"; Remove-Item C:\\ -Recurse'
+
+
+def test_speaker_picks_engine_by_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from jarvis.voice import tts
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert isinstance(tts.Speaker(), tts.WindowsSpeaker)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert isinstance(tts.Speaker(), tts.Pyttsx3Speaker)
