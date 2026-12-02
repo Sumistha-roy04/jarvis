@@ -1,26 +1,52 @@
+from typing import Any
+
 import pytest
 
-from jarvis.core.agent import BASE_PROMPT, Agent
-from jarvis.core.llm import OllamaError
+from jarvis.core.agent import BASE_PROMPT, MAX_TOOL_ROUNDS, Agent
+from jarvis.core.llm import ChatResponse, Message, OllamaError, ToolCall
 from jarvis.memory.store import MemoryStore
+from jarvis.tools.base import Tool, ToolRegistry
 
 
 class FakeModel:
-    def __init__(self, reply: str = "ok", fail: bool = False) -> None:
-        self.reply = reply
-        self.fail = fail
-        self.received: list[list[dict[str, str]]] = []
+    """Returns scripted responses in order and records what it was sent."""
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
-        self.received.append(messages)
-        if self.fail:
-            raise OllamaError("down")
-        return self.reply
+    def __init__(self, *responses: ChatResponse | Exception) -> None:
+        self._responses = list(responses) or [ChatResponse(content="ok")]
+        self.received: list[list[Message]] = []
+        self.tools_sent: list[Any] = []
+
+    def chat(self, messages: list[Message], tools: list[Message] | None = None) -> ChatResponse:
+        self.received.append(list(messages))
+        self.tools_sent.append(tools)
+        response = self._responses.pop(0) if len(self._responses) > 1 else self._responses[0]
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+def text(content: str) -> ChatResponse:
+    return ChatResponse(content=content)
+
+
+def asks_for(name: str, **arguments: Any) -> ChatResponse:
+    call = ToolCall(name=name, arguments=arguments)
+    raw = {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name}}]}
+    return ChatResponse(content="", tool_calls=[call], raw_message=raw)
+
+
+def echo_tool() -> Tool:
+    return Tool(
+        name="echo",
+        description="Echo text back.",
+        parameters={"type": "object", "properties": {"text": {"type": "string"}}},
+        run=lambda text: f"echo: {text}",
+    )
 
 
 def test_reply_saves_both_sides_of_the_turn() -> None:
     memory = MemoryStore(":memory:")
-    agent = Agent(FakeModel("Hi Sumi!"), memory)
+    agent = Agent(FakeModel(text("Hi Sumi!")), memory)
     assert agent.reply("Hello") == "Hi Sumi!"
     assert memory.recent_messages(10) == [
         {"role": "user", "content": "Hello"},
@@ -59,7 +85,34 @@ def test_facts_go_into_the_system_prompt() -> None:
 
 def test_failed_reply_is_not_saved() -> None:
     memory = MemoryStore(":memory:")
-    agent = Agent(FakeModel(fail=True), memory)
+    agent = Agent(FakeModel(OllamaError("down")), memory)
     with pytest.raises(OllamaError):
         agent.reply("Hello")
     assert memory.recent_messages(10) == []
+
+
+def test_tool_call_is_run_and_result_sent_back() -> None:
+    memory = MemoryStore(":memory:")
+    model = FakeModel(asks_for("echo", text="hi"), text("The tool said hi."))
+    agent = Agent(model, memory, tools=ToolRegistry([echo_tool()]))
+
+    assert agent.reply("Use echo") == "The tool said hi."
+    assert model.tools_sent[0][0]["function"]["name"] == "echo"
+    second_request = model.received[1]
+    assert second_request[-2]["tool_calls"]  # the model's own tool request
+    assert second_request[-1] == {"role": "tool", "tool_name": "echo", "content": "echo: hi"}
+    # Only the user's text and the final answer are stored, not the tool chatter.
+    assert [m["role"] for m in memory.recent_messages(10)] == ["user", "assistant"]
+
+
+def test_no_tools_means_none_sent() -> None:
+    model = FakeModel()
+    Agent(model, MemoryStore(":memory:")).reply("hi")
+    assert model.tools_sent == [None]
+
+
+def test_agent_gives_up_after_too_many_tool_rounds() -> None:
+    model = FakeModel(asks_for("echo", text="again"))  # never stops asking
+    agent = Agent(model, MemoryStore(":memory:"), tools=ToolRegistry([echo_tool()]))
+    assert "stuck" in agent.reply("loop forever")
+    assert len(model.received) == MAX_TOOL_ROUNDS
