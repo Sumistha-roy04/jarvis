@@ -1,7 +1,7 @@
 """Command-line entry point.
 
 uv run jarvis doctor   # check your setup
-uv run jarvis chat     # simple text chat with the local model
+uv run jarvis chat     # chat with Jarvis (remembers across sessions)
 """
 
 import argparse
@@ -9,11 +9,17 @@ import sys
 
 from jarvis import __version__
 from jarvis.config import get_settings
+from jarvis.core.agent import Agent
 from jarvis.core.llm import OllamaClient, OllamaError
+from jarvis.memory.store import MemoryStore
 
-SYSTEM_PROMPT = (
-    "You are Jarvis, a helpful, concise personal assistant running locally on the user's laptop."
-)
+HELP_TEXT = """Commands:
+  /remember <fact>   save a fact, e.g. /remember my exam is on Friday
+  /facts             list saved facts
+  /forget <number>   delete a fact by its number
+  /clear             wipe the conversation history (facts stay)
+  /help              show this list
+  exit               quit"""
 
 
 def doctor(client: OllamaClient, model: str) -> int:
@@ -31,10 +37,34 @@ def doctor(client: OllamaClient, model: str) -> int:
     return 0
 
 
-def chat(client: OllamaClient) -> int:
-    """A minimal chat loop. Step 3 replaces this with the full agent."""
-    history = [{"role": "system", "content": SYSTEM_PROMPT}]
-    print("Jarvis is listening. Type 'exit' to quit.")
+def handle_command(text: str, memory: MemoryStore) -> str:
+    """Run a /command and return what to print. Commands never reach the model."""
+    name, _, arg = text.partition(" ")
+    arg = arg.strip()
+    if name == "/remember":
+        if not arg:
+            return "Usage: /remember <fact>"
+        return "Got it, I'll remember that." if memory.add_fact(arg) else "I already know that."
+    if name == "/facts":
+        facts = memory.list_facts()
+        if not facts:
+            return "I don't have any saved facts yet."
+        return "\n".join(f"{fact.id}. {fact.content}" for fact in facts)
+    if name == "/forget":
+        if not arg.isdigit():
+            return "Usage: /forget <number>  (see /facts for numbers)"
+        return "Forgotten." if memory.forget_fact(int(arg)) else f"No fact number {arg}."
+    if name == "/clear":
+        memory.clear_messages()
+        return "Conversation history cleared."
+    if name == "/help":
+        return HELP_TEXT
+    return f"Unknown command {name}. Type /help."
+
+
+def chat(agent: Agent, memory: MemoryStore) -> int:
+    """The chat loop: read a line, answer it, repeat."""
+    print("Jarvis is listening. Type /help for commands, 'exit' to quit.")
     while True:
         try:
             user_text = input("you > ").strip()
@@ -45,14 +75,14 @@ def chat(client: OllamaClient) -> int:
             return 0
         if not user_text:
             continue
-        history.append({"role": "user", "content": user_text})
+        if user_text.startswith("/"):
+            print(handle_command(user_text, memory))
+            continue
         try:
-            reply = client.chat(history)
+            reply = agent.reply(user_text)
         except OllamaError as exc:
             print(f"[error] {exc}")
-            history.pop()
             continue
-        history.append({"role": "assistant", "content": reply})
         print(f"jarvis > {reply}")
 
 
@@ -66,7 +96,13 @@ def main(argv: list[str] | None = None) -> int:
     client = OllamaClient(settings)
     if args.command == "doctor":
         return doctor(client, settings.model)
-    return chat(client)
+
+    memory = MemoryStore(settings.db_path)
+    try:
+        agent = Agent(client, memory, history_limit=settings.history_limit)
+        return chat(agent, memory)
+    finally:
+        memory.close()
 
 
 if __name__ == "__main__":
