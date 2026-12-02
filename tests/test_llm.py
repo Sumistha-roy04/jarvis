@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from jarvis.config import Settings
-from jarvis.core.llm import OllamaClient, OllamaError
+from jarvis.core.llm import OllamaClient, OllamaError, ToolCall
 
 
 def make_client(handler: httpx.MockTransport) -> OllamaClient:
@@ -56,7 +56,27 @@ def test_chat_sends_conversation_and_returns_reply() -> None:
         return httpx.Response(200, json={"message": {"role": "assistant", "content": "Hello!"}})
 
     reply = make_client(httpx.MockTransport(handler)).chat([{"role": "user", "content": "Hi"}])
-    assert reply == "Hello!"
+    assert reply.content == "Hello!"
+    assert reply.tool_calls == []
+
+
+def test_chat_sends_tools_and_parses_tool_calls() -> None:
+    tool = {"type": "function", "function": {"name": "get_current_time"}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["tools"] == [tool]
+        message = {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"function": {"name": "get_weather", "arguments": {"city": "Pune"}}}],
+        }
+        return httpx.Response(200, json={"message": message})
+
+    reply = make_client(httpx.MockTransport(handler)).chat(
+        [{"role": "user", "content": "Weather?"}], tools=[tool]
+    )
+    assert reply.tool_calls == [ToolCall(name="get_weather", arguments={"city": "Pune"})]
+    assert reply.raw_message["tool_calls"]
 
 
 def test_chat_raises_clear_error_on_server_failure() -> None:

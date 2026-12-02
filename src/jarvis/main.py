@@ -5,6 +5,7 @@ uv run jarvis chat     # chat with Jarvis (remembers across sessions)
 """
 
 import argparse
+import logging
 import sys
 
 from jarvis import __version__
@@ -12,12 +13,14 @@ from jarvis.config import get_settings
 from jarvis.core.agent import Agent
 from jarvis.core.llm import OllamaClient, OllamaError
 from jarvis.memory.store import MemoryStore
+from jarvis.tools import default_tools
 
 HELP_TEXT = """Commands:
   /remember <fact>   save a fact, e.g. /remember my exam is on Friday
   /facts             list saved facts
   /forget <number>   delete a fact by its number
   /clear             wipe the conversation history (facts stay)
+  /tools             list the tools Jarvis can use
   /help              show this list
   exit               quit"""
 
@@ -37,7 +40,7 @@ def doctor(client: OllamaClient, model: str) -> int:
     return 0
 
 
-def handle_command(text: str, memory: MemoryStore) -> str:
+def handle_command(text: str, memory: MemoryStore, tool_names: list[str] | None = None) -> str:
     """Run a /command and return what to print. Commands never reach the model."""
     name, _, arg = text.partition(" ")
     arg = arg.strip()
@@ -57,12 +60,14 @@ def handle_command(text: str, memory: MemoryStore) -> str:
     if name == "/clear":
         memory.clear_messages()
         return "Conversation history cleared."
+    if name == "/tools":
+        return "Tools: " + (", ".join(tool_names) if tool_names else "none")
     if name == "/help":
         return HELP_TEXT
     return f"Unknown command {name}. Type /help."
 
 
-def chat(agent: Agent, memory: MemoryStore) -> int:
+def chat(agent: Agent, memory: MemoryStore, tool_names: list[str] | None = None) -> int:
     """The chat loop: read a line, answer it, repeat."""
     print("Jarvis is listening. Type /help for commands, 'exit' to quit.")
     while True:
@@ -76,7 +81,7 @@ def chat(agent: Agent, memory: MemoryStore) -> int:
         if not user_text:
             continue
         if user_text.startswith("/"):
-            print(handle_command(user_text, memory))
+            print(handle_command(user_text, memory, tool_names))
             continue
         try:
             reply = agent.reply(user_text)
@@ -93,14 +98,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     settings = get_settings()
+    logging.basicConfig(
+        level=settings.log_level.upper(), format="%(levelname)s %(name)s: %(message)s"
+    )
     client = OllamaClient(settings)
     if args.command == "doctor":
         return doctor(client, settings.model)
 
     memory = MemoryStore(settings.db_path)
     try:
-        agent = Agent(client, memory, history_limit=settings.history_limit)
-        return chat(agent, memory)
+        tools = default_tools(memory)
+        agent = Agent(client, memory, tools=tools, history_limit=settings.history_limit)
+        return chat(agent, memory, tools.names())
     finally:
         memory.close()
 
