@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 
 from jarvis.core.agent import Agent
-from jarvis.core.llm import OllamaError
+from jarvis.core.llm import OllamaError, describe_stats
 from jarvis.voice.recorder import Audio
 
 STOP_WORDS = {"exit", "quit", "stop", "goodbye", "bye"}
@@ -58,4 +58,6 @@ def voice_chat(
         print(f"jarvis > {answer}")
         thought_in = time.perf_counter() - started
         print(f"         (speech-to-text {heard_in:.1f}s, thinking {thought_in:.1f}s)")
+        if details := describe_stats(agent.last_stats):
+            print(f"         ({details})")
         speak(answer)
