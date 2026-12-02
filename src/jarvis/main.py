@@ -4,6 +4,7 @@ uv run jarvis doctor   # check your setup
 uv run jarvis chat     # chat with Jarvis (remembers across sessions)
 uv run jarvis voice    # talk: press Enter, then speak
 uv run jarvis voice --wake   # hands-free: say "Hey Jarvis, ..."
+uv run jarvis voice --wake --orb   # ...and show the glowing orb on screen
 """
 
 import argparse
@@ -109,13 +110,19 @@ def start_warm_up(agent: Agent) -> threading.Thread:
     return thread
 
 
-def run_voice(agent: Agent, settings: Settings, wake: bool = False) -> int:
+def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = False) -> int:
     """Load the voice parts (slow the first time: Whisper downloads its models)."""
     from jarvis.voice.loop import voice_chat
     from jarvis.voice.recorder import Audio, SilenceDetector, record
     from jarvis.voice.stt import Transcriber
     from jarvis.voice.tts import Speaker
     from jarvis.voice.wake import push_to_talk, wake_word
+
+    on_state = None
+    if orb:
+        from jarvis.ui.orb import Orb  # tkinter: only loaded when the orb is wanted
+
+        on_state = Orb().set_state
 
     # The model warms up while Whisper loads: two slow steps at the same time.
     start_warm_up(agent)
@@ -136,10 +143,11 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False) -> int:
             quick_transcribe=quick,
             listen=listen,
             transcribe=transcribe,
+            on_state=on_state or (lambda _state: None),
         )
     else:
-        source = push_to_talk(listen, transcribe)
-    return voice_chat(agent, source, speak=Speaker(settings.speech_rate))
+        source = push_to_talk(listen, transcribe, on_state=on_state or (lambda _state: None))
+    return voice_chat(agent, source, speak=Speaker(settings.speech_rate), on_state=on_state)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -148,6 +156,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=["doctor", "chat", "voice"], help="what to run")
     parser.add_argument(
         "--wake", action="store_true", help="voice mode: wait for 'Hey Jarvis' instead of Enter"
+    )
+    parser.add_argument(
+        "--orb", action="store_true", help="voice mode: show a glowing orb while Jarvis is active"
     )
     args = parser.parse_args(argv)
 
@@ -164,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         tools = default_tools(memory)
         agent = Agent(client, memory, tools=tools, history_limit=settings.history_limit)
         if args.command == "voice":
-            return run_voice(agent, settings, wake=args.wake)
+            return run_voice(agent, settings, wake=args.wake, orb=args.orb)
         start_warm_up(agent)
         return chat(agent, memory, tools.names())
     finally:

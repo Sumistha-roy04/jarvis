@@ -17,7 +17,10 @@ No paid APIs: the AI model runs locally through [Ollama](https://ollama.com).
 - [x] Voice: push-to-talk, speech-to-text (faster-whisper), text-to-speech (Windows voices)
 - [x] Fast voice: streaming answers, speaks sentence by sentence, model warm-up
 - [x] Laptop control: play YouTube, open apps, volume and media keys, screenshots, lock
-- [ ] "Hey Jarvis" wake word
+- [x] "Hey Jarvis" wake word (`jarvis voice --wake`)
+- [x] Glowing on-screen orb that shows listening, thinking and speaking (`--orb`)
+
+![The orb: listening, thinking, speaking](docs/orb.png)
 - [ ] Web chat interface (FastAPI) and Docker image
 
 ## Architecture
@@ -53,6 +56,7 @@ uv sync
 uv run jarvis doctor
 uv run jarvis chat     # type to Jarvis
 uv run jarvis voice    # talk to Jarvis: press Enter, speak, hear the answer
+uv run jarvis voice --wake --orb   # hands-free: "Hey Jarvis, play lo-fi music"
 ```
 
 Inside the chat, type `/help` for commands such as `/remember my exam is on Friday`, `/facts`, `/forget 1` and `/tools`. Try asking "What's the weather in Kolkata?", "What is 18% of 2450?", "Who was Rabindranath Tagore?", "Search the latest news about ISRO", "Play lo-fi music on YouTube", "Open Notepad" or "Take a screenshot".

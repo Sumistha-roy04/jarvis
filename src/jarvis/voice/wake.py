@@ -52,6 +52,12 @@ Say = Callable[[str], None]
 RequestSource = Callable[[Say], Heard | None]
 Listen = Callable[[], Audio | None]
 Transcribe = Callable[[Audio], str]
+# Tells the on-screen orb what Jarvis is doing: "listening", "thinking", "speaking", "idle".
+OnState = Callable[[str], None]
+
+
+def _ignore(_state: str) -> None:
+    pass
 
 
 def find_wake_word(text: str) -> str | None:
@@ -74,6 +80,7 @@ def push_to_talk(
     listen: Listen,
     transcribe: Transcribe,
     wait_for_turn: Callable[[], str] = lambda: input("\n[Enter] to talk, q to quit > "),
+    on_state: OnState = _ignore,
 ) -> RequestSource:
     """Press Enter, then speak."""
 
@@ -84,10 +91,13 @@ def push_to_talk(
         except (EOFError, KeyboardInterrupt):
             return None
         print("listening...")
+        on_state("listening")
         audio = listen()
         if audio is None:
             print("(I didn't hear anything)")
+            on_state("idle")
             return Heard("")
+        on_state("thinking")
         return _timed(transcribe, audio)
 
     return next_request
@@ -98,6 +108,7 @@ def wake_word(
     quick_transcribe: Transcribe,
     listen: Listen,
     transcribe: Transcribe,
+    on_state: OnState = _ignore,
 ) -> RequestSource:
     """Wait for "Hey Jarvis", then take the request (said together or after "Yes?")."""
 
@@ -113,14 +124,18 @@ def wake_word(
                     continue  # someone spoke, but not to Jarvis
                 if rest:
                     # Request in the same breath: re-read it with the accurate model.
+                    on_state("thinking")
                     heard = _timed(transcribe, audio)
                     return Heard(find_wake_word(heard.text) or heard.text, heard.stt_seconds)
+                on_state("listening")
                 say("Yes?")
                 print("listening...")
                 request = listen()
                 if request is None:
                     print("(I didn't hear anything)")
+                    on_state("idle")
                     return Heard("")
+                on_state("thinking")
                 return _timed(transcribe, request)
         except KeyboardInterrupt:
             return None
