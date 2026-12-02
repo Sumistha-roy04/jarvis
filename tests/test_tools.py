@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -6,14 +8,17 @@ import pytest
 
 from jarvis.memory.store import MemoryStore
 from jarvis.tools import default_tools
+from jarvis.tools.apps import APPS, find_app, make_open_app_tool
 from jarvis.tools.base import Tool, ToolRegistry
 from jarvis.tools.browser import make_open_website_tool
 from jarvis.tools.calculator import calculator_tool, evaluate
 from jarvis.tools.clock import make_time_tool
 from jarvis.tools.memory_tools import make_remember_tool
+from jarvis.tools.system import make_system_tool
 from jarvis.tools.weather import make_weather_tool
 from jarvis.tools.web_search import make_search_tool
 from jarvis.tools.wikipedia import USER_AGENT, make_wikipedia_tool
+from jarvis.tools.youtube import make_youtube_tool
 
 # ----- registry -----
 
@@ -35,9 +40,11 @@ def test_default_tools_have_valid_schemas() -> None:
     registry = default_tools(MemoryStore(":memory:"))
     assert registry.names() == [
         "calculate",
-        "get_current_time",
+        "control_laptop",
         "get_weather",
+        "open_app",
         "open_website",
+        "play_youtube",
         "remember_fact",
         "web_search",
         "wikipedia",
@@ -224,3 +231,124 @@ def test_open_website_refuses_non_web_links(url: str) -> None:
     tool = make_open_website_tool(opener=opener)
     assert tool.run(url=url) == "I can only open http or https web addresses."
     assert seen == []
+
+
+# ----- YouTube -----
+
+
+def recorder(opened: list[str]) -> Callable[[str], bool]:
+    def opener(url: str) -> bool:
+        opened.append(url)
+        return True
+
+    return opener
+
+
+def youtube_server(page: str, status: int = 200) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["search_query"] == "lofi music"
+        return httpx.Response(status, text=page)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_youtube_plays_the_first_video() -> None:
+    opened: list[str] = []
+    page = 'junk "videoId":"abcDEF123_-" more "videoId":"zzzzzzzzzzz"'
+    tool = make_youtube_tool(http=youtube_server(page), opener=recorder(opened))
+
+    assert tool.run(query="lofi music") == "Playing the top YouTube result for 'lofi music'."
+    assert opened == ["https://www.youtube.com/watch?v=abcDEF123_-"]
+
+
+@pytest.mark.parametrize(("page", "status"), [("no videos here", 200), ("", 500)])
+def test_youtube_falls_back_to_search_results(page: str, status: int) -> None:
+    opened: list[str] = []
+    tool = make_youtube_tool(http=youtube_server(page, status), opener=recorder(opened))
+
+    assert tool.run(query="lofi music").startswith("Opened YouTube search results")
+    assert opened == ["https://www.youtube.com/results?search_query=lofi+music"]
+
+
+def test_youtube_search_only_does_not_fetch() -> None:
+    opened: list[str] = []
+    tool = make_youtube_tool(http=youtube_server("unused"), opener=recorder(opened))
+    tool.run(query="lofi music", play=False)
+    assert opened == ["https://www.youtube.com/results?search_query=lofi+music"]
+
+
+# ----- open apps -----
+
+
+@pytest.mark.parametrize(
+    ("said", "app"),
+    [
+        ("Notepad", "notepad"),
+        ("calc", "calculator"),
+        ("Google Chrome", "chrome"),
+        ("VS Code", "vs code"),
+        ("whatsapp app", "whatsapp"),
+        ("rm -rf /", None),
+    ],
+)
+def test_find_app_understands_common_names(said: str, app: str | None) -> None:
+    assert find_app(said) == app
+
+
+def test_open_app_runs_only_our_own_command() -> None:
+    runs: list[list[str]] = []
+    tool = make_open_app_tool(run=runs.append, platform="win32")
+
+    assert tool.run(name="Calculator") == "Opened calculator."
+    assert runs == [["cmd", "/c", "start", "", APPS["calculator"]]]
+
+
+def test_open_app_refuses_unknown_apps_and_other_systems() -> None:
+    runs: list[list[str]] = []
+    assert (
+        make_open_app_tool(run=runs.append, platform="win32")
+        .run(name="format c drive")
+        .startswith("I can't open 'format c drive'. I can open: notepad")
+    )
+    assert "only supported on Windows" in make_open_app_tool(run=runs.append, platform="linux").run(
+        name="notepad"
+    )
+    assert runs == []
+
+
+# ----- control the laptop -----
+
+
+def system_tool(runs: list[list[str]], platform: str = "win32") -> Tool:
+    def fake_run(command: list[str], **_kwargs: Any) -> None:
+        runs.append(command)
+
+    return make_system_tool(
+        run=fake_run,
+        platform=platform,
+        pictures=Path("C:/Users/O'Neil/Pictures"),
+        now=lambda: datetime(2026, 12, 2, 22, 8, 5),
+    )
+
+
+def test_volume_presses_the_volume_key_several_times() -> None:
+    runs: list[list[str]] = []
+    assert system_tool(runs).run(action="volume_up") == "Turned the volume up."
+    assert runs[0][:2] == ["powershell", "-NoProfile"]
+    assert "[char]175) * 5" in runs[0][-1]
+
+
+def test_screenshot_path_is_safely_quoted() -> None:
+    runs: list[list[str]] = []
+    result = system_tool(runs).run(action="screenshot")
+    assert result.endswith("Jarvis-20261202-220805.png.")
+    assert "O''Neil" in runs[0][-1]  # the apostrophe can't end the PowerShell string
+
+
+def test_lock_and_unknown_actions() -> None:
+    runs: list[list[str]] = []
+    assert system_tool(runs).run(action="lock") == "Locked the laptop."
+    assert runs == [["rundll32.exe", "user32.dll,LockWorkStation"]]
+    assert system_tool(runs).run(action="shutdown").startswith("Unknown action")
+    assert "only supported on Windows" in system_tool(runs, "linux").run(action="mute")
+    assert len(runs) == 1
