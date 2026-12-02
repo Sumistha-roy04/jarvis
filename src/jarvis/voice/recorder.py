@@ -177,6 +177,10 @@ class Microphone:
         levels = [rms(self._chunks.get()) for _ in range(round(seconds / CHUNK_SECONDS))]
         return threshold_for(levels)
 
+    def next_chunk(self) -> Audio:
+        """Wait for the next 96 ms of sound."""
+        return self._chunks.get()
+
     def flush(self) -> None:
         """Throw away what was heard so far (for example Jarvis's own voice)."""
         while True:
