@@ -614,3 +614,9 @@ def test_metered_judge_keeps_the_answer_and_draws_the_meter(
     judge = metered(lambda _c: True, lambda: 0.75)
     assert judge(np.full(10, 0.02, dtype=np.float32)) is True
     assert "voice 0.75 TALKING" in capsys.readouterr().out
+
+
+def test_meter_line_fits_a_narrow_window() -> None:
+    from jarvis.voice.mic_test import meter_line
+
+    assert len(meter_line(0.5, 0.99, speaking=True)) < 60

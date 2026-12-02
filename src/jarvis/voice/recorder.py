@@ -174,12 +174,20 @@ class Microphone:
     def calibrate(self, seconds: float = 1.5) -> float:
         """Listen to the room (please stay quiet) and return a speech threshold."""
         self.flush()
-        levels = [rms(self._chunks.get()) for _ in range(round(seconds / CHUNK_SECONDS))]
+        levels = [rms(self.next_chunk()) for _ in range(round(seconds / CHUNK_SECONDS))]
         return threshold_for(levels)
 
     def next_chunk(self) -> Audio:
-        """Wait for the next 96 ms of sound."""
-        return self._chunks.get()
+        """Wait for the next 96 ms of sound.
+
+        On Windows, Ctrl+C can't interrupt a queue that waits forever, so we
+        wait in short steps: between steps Python notices Ctrl+C and stops.
+        """
+        while True:
+            try:
+                return self._chunks.get(timeout=0.2)
+            except queue.Empty:
+                continue
 
     def flush(self) -> None:
         """Throw away what was heard so far (for example Jarvis's own voice)."""
@@ -193,5 +201,5 @@ class Microphone:
         """Record one utterance. Returns None if nobody spoke."""
         if flush:
             self.flush()
-        audio = collect_utterance(self._chunks.get, detector, is_speech=self.is_speech)
+        audio = collect_utterance(self.next_chunk, detector, is_speech=self.is_speech)
         return None if audio is None else louder(audio)
