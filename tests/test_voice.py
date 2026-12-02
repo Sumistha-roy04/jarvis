@@ -4,10 +4,12 @@ import numpy as np
 import pytest
 
 from jarvis.core.agent import Agent
-from jarvis.core.llm import ChatResponse, Message, OllamaError
+from jarvis.core.llm import ChatResponse, Message, OllamaError, TextCallback
 from jarvis.memory.store import MemoryStore
+from jarvis.voice.background import BackgroundSpeaker
 from jarvis.voice.loop import voice_chat
 from jarvis.voice.recorder import Audio, SilenceDetector, rms
+from jarvis.voice.sentences import SentenceSplitter
 from jarvis.voice.tts import clean_for_speech
 
 # ----- loudness and silence detection -----
@@ -66,10 +68,19 @@ class FakeModel:
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
 
-    def chat(self, messages: list[Message], tools: list[Message] | None = None) -> ChatResponse:
+    def chat(
+        self,
+        messages: list[Message],
+        tools: list[Message] | None = None,
+        on_text: TextCallback | None = None,
+    ) -> ChatResponse:
         if self.fail:
             raise OllamaError("down")
-        return ChatResponse(content=f"You said: {messages[-1]['content']}")
+        content = f"You said: {messages[-1]['content']}"
+        if on_text is not None:  # stream it in small pieces, like Ollama does
+            for start in range(0, len(content), 3):
+                on_text(content[start : start + 3])
+        return ChatResponse(content=content)
 
 
 def run_loop(
@@ -99,6 +110,17 @@ def test_voice_turn_is_answered_out_loud() -> None:
     spoken, code = run_loop(turns=["", "q"], heard=["What time is it?"])
     assert code == 0
     assert spoken == ["Jarvis online.", "You said: What time is it?"]
+
+
+def test_long_answers_are_spoken_sentence_by_sentence() -> None:
+    spoken, _ = run_loop(
+        turns=["", "q"], heard=["Tell me a story. It should be long enough to split."]
+    )
+    assert spoken == [
+        "Jarvis online.",
+        "You said: Tell me a story.",
+        "It should be long enough to split.",
+    ]
 
 
 def test_silence_and_empty_transcripts_are_skipped() -> None:
@@ -175,3 +197,56 @@ def test_speaker_picks_engine_by_platform(monkeypatch: pytest.MonkeyPatch) -> No
     assert isinstance(tts.Speaker(), tts.WindowsSpeaker)
     monkeypatch.setattr(sys, "platform", "linux")
     assert isinstance(tts.Speaker(), tts.Pyttsx3Speaker)
+
+
+# ----- sentence splitting and background speech -----
+
+
+def split(*pieces: str) -> list[str]:
+    sentences: list[str] = []
+    splitter = SentenceSplitter(sentences.append)
+    for piece in pieces:
+        splitter.feed(piece)
+    splitter.flush()
+    return sentences
+
+
+def test_sentences_are_sent_as_soon_as_they_end() -> None:
+    sentences: list[str] = []
+    splitter = SentenceSplitter(sentences.append)
+    splitter.feed("It is sunny in Bhubane")
+    assert sentences == []  # sentence not finished yet
+    splitter.feed("swar today. The temper")
+    assert sentences == ["It is sunny in Bhubaneswar today."]
+    splitter.feed("ature is 25 degrees.")
+    splitter.flush()
+    assert sentences[-1] == "The temperature is 25 degrees."
+
+
+def test_initials_and_short_bits_are_not_split_off() -> None:
+    assert split("B. R. Ambedkar wrote the Constitution. ", "Yes!") == [
+        "B. R. Ambedkar wrote the Constitution.",
+        "Yes!",
+    ]
+
+
+def test_line_breaks_end_sentences_and_decimals_do_not() -> None:
+    assert split("Pi is about 3.14159 in value\n- and e is about 2.71828") == [
+        "Pi is about 3.14159 in value",
+        "- and e is about 2.71828",
+    ]
+
+
+def test_background_speaker_keeps_order_and_survives_errors() -> None:
+    spoken: list[str] = []
+
+    def speak(text: str) -> None:
+        if text == "bad":
+            raise RuntimeError("speaker unplugged")
+        spoken.append(text)
+
+    speaker = BackgroundSpeaker(speak)
+    for text in ["one", "bad", "two", "three"]:
+        speaker.say(text)
+    speaker.wait()
+    assert spoken == ["one", "two", "three"]
