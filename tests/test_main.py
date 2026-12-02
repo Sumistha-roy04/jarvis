@@ -1,7 +1,7 @@
 import pytest
 
 from jarvis.core.agent import Agent
-from jarvis.core.llm import HealthReport, OllamaError
+from jarvis.core.llm import ChatResponse, HealthReport, Message, OllamaError
 from jarvis.main import chat, doctor, handle_command
 from jarvis.memory.store import MemoryStore
 
@@ -51,17 +51,19 @@ def test_clear_help_and_unknown_commands() -> None:
     assert memory.recent_messages(5) == []
     assert "/remember" in handle_command("/help", memory)
     assert "Unknown command" in handle_command("/dance", memory)
+    assert handle_command("/tools", memory, ["calculate"]) == "Tools: calculate"
+    assert handle_command("/tools", memory) == "Tools: none"
 
 
 class ScriptedModel:
     def __init__(self, replies: list[str | Exception]) -> None:
         self._replies = iter(replies)
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
+    def chat(self, messages: list[Message], tools: list[Message] | None = None) -> ChatResponse:
         reply = next(self._replies)
         if isinstance(reply, Exception):
             raise reply
-        return reply
+        return ChatResponse(content=reply)
 
 
 def test_chat_loop(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

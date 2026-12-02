@@ -23,7 +23,7 @@ class Settings(BaseSettings):
 
     ollama_url: HttpUrl = HttpUrl("http://localhost:11434")
     model: str = "qwen2.5:7b"
-    log_level: str = "INFO"
+    log_level: str = "WARNING"  # set to INFO to see every tool call
     request_timeout_s: float = 120.0
     data_dir: Path = Path("data")  # where the memory database lives (git-ignored)
     history_limit: int = 20  # how many past messages are sent to the model each turn
