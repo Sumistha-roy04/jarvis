@@ -90,6 +90,8 @@ def chat(agent: Agent, memory: MemoryStore, tool_names: list[str] | None = None)
         except OllamaError as exc:
             print(f"[error] {exc}")
             continue
+        for used in agent.last_tool_calls:
+            print(f"         [tool] {used}")
         print(f"jarvis > {reply}")
         elapsed = time.perf_counter() - started
         details = describe_stats(agent.last_stats)
