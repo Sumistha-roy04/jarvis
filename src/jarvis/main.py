@@ -214,6 +214,7 @@ def run_mic_test(settings: Settings) -> int:
     else:
         judge = metered(detector, lambda: detector.last_probability)
     names = ", ".join(settings.wake_names)
+    print("The bar is loudness; 'voice' is how sure Jarvis is that someone is talking.")
     print(f"Say 'Hello {settings.wake_names[0].title()}' (wake words: {names}). Ctrl+C to stop.\n")
     try:
         while True:
