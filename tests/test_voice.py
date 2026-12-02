@@ -592,3 +592,25 @@ def test_wake_word_source_uses_the_configured_names() -> None:
     )
     heard = source(lambda _text: None)
     assert heard is not None and heard.text == "play music."
+
+
+# ----- mic-test -----
+
+
+def test_meter_line_shows_loudness_and_voice() -> None:
+    from jarvis.voice.mic_test import BAR_WIDTH, meter_line
+
+    line = meter_line(0.05, 0.92, speaking=True)
+    assert "#" * (BAR_WIDTH // 2) + "-" * (BAR_WIDTH // 2) in line
+    assert "0.050" in line and "voice 0.92 TALKING" in line
+    assert "#" * BAR_WIDTH in meter_line(0.9, 0.1, speaking=False)  # bar never overflows
+
+
+def test_metered_judge_keeps_the_answer_and_draws_the_meter(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from jarvis.voice.mic_test import metered
+
+    judge = metered(lambda _c: True, lambda: 0.75)
+    assert judge(np.full(10, 0.02, dtype=np.float32)) is True
+    assert "voice 0.75 TALKING" in capsys.readouterr().out

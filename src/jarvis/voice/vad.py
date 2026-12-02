@@ -35,6 +35,7 @@ class NeuralVoiceDetector:
     def __init__(self, session: Any) -> None:
         self._session = session
         self.speaking = False
+        self.last_probability = 0.0
         self.reset()
 
     def reset(self) -> None:
@@ -59,7 +60,8 @@ class NeuralVoiceDetector:
 
     def __call__(self, chunk: Audio) -> bool:
         needed = KEEP_SPEAKING if self.speaking else START_SPEAKING
-        self.speaking = self.probability(chunk) >= needed
+        self.last_probability = self.probability(chunk)
+        self.speaking = self.last_probability >= needed
         return self.speaking
 
 
