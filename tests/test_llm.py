@@ -118,3 +118,44 @@ def test_describe_stats_adds_up_all_model_calls() -> None:
     )
     assert describe_stats([]) == ""
     assert "loading 3.0s" in describe_stats([ChatStats(load_s=3.0)])
+
+
+def test_streaming_passes_each_piece_and_rebuilds_the_reply() -> None:
+    lines = [
+        {"message": {"role": "assistant", "content": "Hel"}, "done": False},
+        {"message": {"role": "assistant", "content": "lo!"}, "done": False},
+        {"message": {"role": "assistant", "content": ""}, "done": True, "eval_count": 2},
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["stream"] is True
+        body = "\n".join(json.dumps(line) for line in lines) + "\n"
+        return httpx.Response(200, content=body.encode())
+
+    pieces: list[str] = []
+    reply = make_client(httpx.MockTransport(handler)).chat([], on_text=pieces.append)
+
+    assert pieces == ["Hel", "lo!"]
+    assert reply.content == "Hello!"
+    assert reply.stats.wrote_tokens == 2
+
+
+def test_streaming_collects_tool_calls() -> None:
+    call = {"function": {"name": "get_time", "arguments": {}}}
+    lines = [{"message": {"role": "assistant", "content": "", "tool_calls": [call]}, "done": True}]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=(json.dumps(lines[0]) + "\n").encode())
+
+    reply = make_client(httpx.MockTransport(handler)).chat([], on_text=lambda _: None)
+
+    assert reply.tool_calls == [ToolCall(name="get_time", arguments={})]
+    assert reply.raw_message["tool_calls"] == [call]
+
+
+def test_streaming_error_line_becomes_ollama_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b'{"error": "model crashed"}\n')
+
+    with pytest.raises(OllamaError, match="model crashed"):
+        make_client(httpx.MockTransport(handler)).chat([], on_text=lambda _: None)

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
 
-from jarvis.core.llm import ChatResponse, ChatStats, Message
+from jarvis.core.llm import ChatResponse, ChatStats, Message, TextCallback
 from jarvis.memory.store import MemoryStore
 from jarvis.tools.base import ToolRegistry
 
@@ -38,7 +38,12 @@ MAX_TOOL_ROUNDS = 5
 class ChatModel(Protocol):
     """Anything with this `chat` method works: the real Ollama client or a fake in tests."""
 
-    def chat(self, messages: list[Message], tools: list[Message] | None = None) -> ChatResponse: ...
+    def chat(
+        self,
+        messages: list[Message],
+        tools: list[Message] | None = None,
+        on_text: TextCallback | None = None,
+    ) -> ChatResponse: ...
 
 
 class Agent:
@@ -83,15 +88,18 @@ class Agent:
             {"role": "user", "content": user_text},
         ]
 
-    def reply(self, user_text: str) -> str:
-        """Answer one message, running tools as needed. Memory is saved only on success."""
+    def reply(self, user_text: str, on_text: TextCallback | None = None) -> str:
+        """Answer one message, running tools as needed. Memory is saved only on success.
+
+        Pass `on_text` to receive the answer piece by piece while it is being written.
+        """
         messages = self.build_messages(user_text)
         schemas = self._tools.schemas() or None
         self.last_stats = []
         self.last_tool_calls = []
 
         for _ in range(MAX_TOOL_ROUNDS):
-            response = self._model.chat(messages, tools=schemas)
+            response = self._model.chat(messages, tools=schemas, on_text=on_text)
             self.last_stats.append(response.stats)
             if not response.tool_calls:
                 answer = response.content.strip()

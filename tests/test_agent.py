@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 
 from jarvis.core.agent import BASE_PROMPT, MAX_TOOL_ROUNDS, Agent, describe_tool_call
-from jarvis.core.llm import ChatResponse, Message, OllamaError, ToolCall
+from jarvis.core.llm import ChatResponse, Message, OllamaError, TextCallback, ToolCall
 from jarvis.memory.store import MemoryStore
 from jarvis.tools.base import Tool, ToolRegistry
 
@@ -17,7 +17,12 @@ class FakeModel:
         self.received: list[list[Message]] = []
         self.tools_sent: list[Any] = []
 
-    def chat(self, messages: list[Message], tools: list[Message] | None = None) -> ChatResponse:
+    def chat(
+        self,
+        messages: list[Message],
+        tools: list[Message] | None = None,
+        on_text: TextCallback | None = None,
+    ) -> ChatResponse:
         self.received.append(list(messages))
         self.tools_sent.append(tools)
         response = self._responses.pop(0) if len(self._responses) > 1 else self._responses[0]
