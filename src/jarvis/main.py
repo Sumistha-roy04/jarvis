@@ -137,6 +137,12 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
     )
     mic = Microphone()  # stays on, so nothing you say is lost between recordings
 
+    # A small neural network decides "is someone talking?", so soft voices count
+    # and fans or clicks don't. If it can't load, loudness is used instead.
+    from jarvis.voice.vad import load_voice_detector
+
+    mic.is_speech = load_voice_detector()
+
     threshold = settings.mic_threshold
     if threshold is None:
         print("Measuring room noise, please stay quiet for a moment...")
@@ -157,7 +163,7 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
         source = wake_word(
             listen_quietly=lambda: mic.record(
                 SilenceDetector(
-                    threshold=threshold, silence_seconds=0.8, max_seconds=8.0, wait_seconds=30.0
+                    threshold=threshold, silence_seconds=0.6, max_seconds=8.0, wait_seconds=30.0
                 )
             ),
             quick_transcribe=quick,
