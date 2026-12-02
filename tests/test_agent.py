@@ -116,3 +116,14 @@ def test_agent_gives_up_after_too_many_tool_rounds() -> None:
     agent = Agent(model, MemoryStore(":memory:"), tools=ToolRegistry([echo_tool()]))
     assert "stuck" in agent.reply("loop forever")
     assert len(model.received) == MAX_TOOL_ROUNDS
+
+
+def test_last_stats_has_one_entry_per_model_call() -> None:
+    model = FakeModel(asks_for("echo", text="hi"), text("done"))
+    agent = Agent(model, MemoryStore(":memory:"), tools=ToolRegistry([echo_tool()]))
+
+    agent.reply("first")
+    assert len(agent.last_stats) == 2  # tool round + final answer
+
+    agent.reply("second")  # the fake now always answers directly
+    assert len(agent.last_stats) == 1  # reset on every reply

@@ -12,7 +12,7 @@ import time
 from jarvis import __version__
 from jarvis.config import get_settings
 from jarvis.core.agent import Agent
-from jarvis.core.llm import OllamaClient, OllamaError
+from jarvis.core.llm import OllamaClient, OllamaError, describe_stats
 from jarvis.memory.store import MemoryStore
 from jarvis.tools import default_tools
 
@@ -91,7 +91,9 @@ def chat(agent: Agent, memory: MemoryStore, tool_names: list[str] | None = None)
             print(f"[error] {exc}")
             continue
         print(f"jarvis > {reply}")
-        print(f"         ({time.perf_counter() - started:.1f}s)")
+        elapsed = time.perf_counter() - started
+        details = describe_stats(agent.last_stats)
+        print(f"         ({elapsed:.1f}s{'; ' + details if details else ''})")
 
 
 def run_voice(agent: Agent, whisper_model: str, speech_rate: int) -> int:
