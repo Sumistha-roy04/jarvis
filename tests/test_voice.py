@@ -1,5 +1,7 @@
 """Voice tests: pure logic and fakes only, so they run without a microphone."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -440,3 +442,115 @@ def test_push_to_talk_flushes_before_listening() -> None:
     )
     source(lambda _text: None)
     assert events == ["flush", "listen"]
+
+
+# ----- tuning to the room and the user -----
+
+
+def test_quiet_room_gets_a_low_threshold_noisy_room_a_higher_one() -> None:
+    from jarvis.voice.recorder import MAX_THRESHOLD, MIN_THRESHOLD, threshold_for
+
+    assert threshold_for([0.001] * 10) == MIN_THRESHOLD  # silent room: floor
+    assert threshold_for([0.01] * 10) == pytest.approx(0.03)  # 3x the fan noise
+    assert threshold_for([0.5] * 10) == MAX_THRESHOLD  # very loud: ceiling
+    # One loud click among quiet chunks doesn't raise the threshold.
+    assert threshold_for([0.004] * 19 + [0.5]) == pytest.approx(0.012)
+
+
+def test_vocabulary_is_added_to_the_prompt() -> None:
+    from jarvis.voice.stt import with_vocabulary
+
+    assert with_vocabulary("Hey Jarvis.", " KIIT, Sumistha ,, ") == "Hey Jarvis. KIIT, Sumistha."
+    assert with_vocabulary("Hey Jarvis.", "") == "Hey Jarvis."
+
+
+def test_heard_log_saves_each_transcription(tmp_path: Path) -> None:
+    from datetime import datetime
+
+    from jarvis.voice.heard_log import logged
+
+    log = tmp_path / "data" / "heard.log"
+    texts = iter(["Hey Jarvis", ""])
+    transcribe = logged(
+        lambda _a: next(texts), "wake", log, now=lambda: datetime(2026, 12, 2, 22, 57)
+    )
+    audio = np.zeros(1, dtype=np.float32)
+    assert transcribe(audio) == "Hey Jarvis"
+    assert transcribe(audio) == ""  # nothing heard: nothing written
+    assert log.read_text(encoding="utf-8") == "2026-12-02 22:57:00\twake\tHey Jarvis\n"
+
+
+# ----- smart listening: neural voice detector and volume boost -----
+
+
+def test_utterance_can_use_a_custom_speech_judge() -> None:
+    # Very quiet chunks (0.003) still count when the judge says "that's a voice".
+    levels = [0.0, 0.003, 0.003, 0.0, 0.0, 0.0]
+    voice = iter([False, True, True, False, False, False])
+    chunks = iter(chunks_of(levels))
+    detector = SilenceDetector(threshold=0.1, silence_seconds=0.3, chunk_seconds=0.1)
+
+    audio = collect_utterance(
+        lambda: next(chunks), detector, preroll_chunks=1, is_speech=lambda _c: next(voice)
+    )
+
+    assert audio is not None
+    assert len(audio) == 10 * 6  # 1 pre-roll + 2 speech + 3 quiet
+
+
+def test_louder_boosts_soft_audio_but_not_loud_audio() -> None:
+    from jarvis.voice.recorder import MAX_GAIN, louder
+
+    soft = np.array([0.09, -0.045], dtype=np.float32)
+    assert louder(soft) == pytest.approx([0.9, -0.45])
+    whisper = np.array([0.001], dtype=np.float32)
+    assert louder(whisper) == pytest.approx([0.001 * MAX_GAIN])  # capped
+    loud = np.array([0.95], dtype=np.float32)
+    assert louder(loud) == pytest.approx([0.95])  # never turned down
+    silence = np.zeros(3, dtype=np.float32)
+    assert louder(silence).tolist() == [0.0, 0.0, 0.0]
+
+
+class FakeVadSession:
+    """Stands in for the Silero network: returns the next probability, counts its state."""
+
+    def __init__(self, probabilities: list[float]) -> None:
+        self.probabilities = iter(probabilities)
+        self.inputs: list[tuple[int, ...]] = []
+
+    def run(self, _outputs: None, feeds: dict[str, np.ndarray]) -> tuple[np.ndarray, ...]:
+        self.inputs.append(feeds["input"].shape)
+        h = feeds["h"] + 1  # the "memory" changes every call
+        return np.array([[next(self.probabilities)]]), h, feeds["c"]
+
+
+def test_neural_detector_starts_at_half_and_keeps_going_above_a_third() -> None:
+    from jarvis.voice.vad import NeuralVoiceDetector
+
+    # One window per chunk: 0.4 (not yet), 0.6 (start), 0.4 (still talking), 0.2 (stop)
+    session = FakeVadSession([0.4, 0.6, 0.4, 0.2])
+    detect = NeuralVoiceDetector(session)
+    chunk = np.zeros(512, dtype=np.float32)
+
+    assert [detect(chunk) for _ in range(4)] == [False, True, True, False]
+    assert session.inputs == [(1, 64 + 512)] * 4  # each window with 64 samples of context
+
+
+def test_neural_detector_reads_every_window_and_carries_its_memory() -> None:
+    from jarvis.voice.vad import NeuralVoiceDetector
+
+    session = FakeVadSession([0.1, 0.9, 0.2])
+    detect = NeuralVoiceDetector(session)
+    assert detect.probability(np.zeros(1536, dtype=np.float32)) == pytest.approx(0.9)
+    assert float(detect._h[0, 0, 0]) == 3.0  # memory passed along all 3 windows
+    detect.reset()
+    assert float(detect._h[0, 0, 0]) == 0.0
+
+
+def test_real_neural_detector_ignores_background_hiss() -> None:
+    from jarvis.voice.vad import load_voice_detector
+
+    detect = load_voice_detector()
+    assert detect is not None
+    hiss = np.random.default_rng(0).normal(0, 0.02, 1536).astype(np.float32)
+    assert not any(detect(hiss) for _ in range(10))

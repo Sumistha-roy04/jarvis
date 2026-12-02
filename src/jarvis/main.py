@@ -113,9 +113,10 @@ def start_warm_up(agent: Agent) -> threading.Thread:
 
 def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = False) -> int:
     """Load the voice parts (slow the first time: Whisper downloads its models)."""
+    from jarvis.voice.heard_log import logged
     from jarvis.voice.loop import voice_chat
     from jarvis.voice.recorder import Audio, Microphone, SilenceDetector
-    from jarvis.voice.stt import REQUEST_PROMPT, WAKE_PROMPT, Transcriber
+    from jarvis.voice.stt import REQUEST_PROMPT, WAKE_PROMPT, Transcriber, with_vocabulary
     from jarvis.voice.tts import Speaker
     from jarvis.voice.wake import push_to_talk, wake_word
 
@@ -128,20 +129,42 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
     # The model warms up while Whisper loads: two slow steps at the same time.
     start_warm_up(agent)
     print(f"Loading speech model '{settings.whisper_model}' (first run downloads it)...")
-    # Requests: hint the words Jarvis expects, and read carefully (beam 5).
-    transcribe = Transcriber(settings.whisper_model, prompt=REQUEST_PROMPT, beam_size=5)
+    heard_log = settings.data_dir / "heard.log"
+    # Requests: hint the words Jarvis expects (plus yours), and read carefully (beam 5).
+    prompt = with_vocabulary(REQUEST_PROMPT, settings.vocabulary)
+    transcribe = logged(
+        Transcriber(settings.whisper_model, prompt=prompt, beam_size=5), "request", heard_log
+    )
     mic = Microphone()  # stays on, so nothing you say is lost between recordings
 
+    # A small neural network decides "is someone talking?", so soft voices count
+    # and fans or clicks don't. If it can't load, loudness is used instead.
+    from jarvis.voice.vad import load_voice_detector
+
+    mic.is_speech = load_voice_detector()
+
+    threshold = settings.mic_threshold
+    if threshold is None:
+        print("Measuring room noise, please stay quiet for a moment...")
+        threshold = mic.calibrate()
+    print(f"(speech threshold: {threshold:.3f}; heard words are saved in {heard_log})")
+
     def listen() -> Audio | None:
-        return mic.record(SilenceDetector(silence_seconds=settings.silence_seconds))
+        return mic.record(
+            SilenceDetector(threshold=threshold, silence_seconds=settings.silence_seconds)
+        )
 
     if wake:
         print(f"Loading wake-word model '{settings.wake_whisper_model}'...")
-        quick = Transcriber(settings.wake_whisper_model, prompt=WAKE_PROMPT)
+        quick = logged(
+            Transcriber(settings.wake_whisper_model, prompt=WAKE_PROMPT), "wake", heard_log
+        )
         # While waiting for the name: keep each recording short, and never give up.
         source = wake_word(
             listen_quietly=lambda: mic.record(
-                SilenceDetector(silence_seconds=0.8, max_seconds=8.0, wait_seconds=30.0)
+                SilenceDetector(
+                    threshold=threshold, silence_seconds=0.6, max_seconds=8.0, wait_seconds=30.0
+                )
             ),
             quick_transcribe=quick,
             listen=listen,
