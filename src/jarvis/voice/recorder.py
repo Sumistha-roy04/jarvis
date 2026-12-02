@@ -17,10 +17,13 @@ import numpy as np
 import numpy.typing as npt
 
 SAMPLE_RATE = 16_000
-CHUNK_SECONDS = 0.1
+# 96 ms = 1536 samples = exactly 3 windows of the neural voice detector (vad.py).
+CHUNK_SECONDS = 0.096
 PREROLL_CHUNKS = 5  # keep 0.5 s from just before you started talking
 
 Audio = npt.NDArray[np.float32]
+# Answers "is someone talking in this chunk?". Loudness by default, or a neural net.
+IsSpeech = Callable[[Audio], bool]
 
 
 def rms(chunk: Audio) -> float:
@@ -50,8 +53,12 @@ class SilenceDetector:
 
     def feed(self, loudness: float) -> bool:
         """Add one chunk's loudness. Returns True when recording should stop."""
+        return self.feed_speech(loudness >= self.threshold)
+
+    def feed_speech(self, speaking: bool) -> bool:
+        """Add one chunk: was someone talking? Returns True when recording should stop."""
         self._chunks += 1
-        if loudness >= self.threshold:
+        if speaking:
             self.heard_speech = True
             self._quiet_chunks = 0
         elif self.heard_speech:
@@ -64,10 +71,31 @@ class SilenceDetector:
         return self._quiet_chunks >= self._to_chunks(self.silence_seconds)
 
 
+# Speech must be this many times louder than the room's background noise.
+NOISE_MARGIN = 3.0
+MIN_THRESHOLD = 0.008  # never so low that a fan or keyboard counts as talking
+MAX_THRESHOLD = 0.08  # never so high that normal speech is missed
+
+
+def threshold_for(noise_levels: list[float]) -> float:
+    """Pick the "is someone talking?" loudness for this room.
+
+    We listen to the room for a moment while nobody talks and take a high
+    percentile (90%) of the noise, so one short click doesn't count. Speech must
+    be NOISE_MARGIN times louder than that. A quiet room gets a low threshold
+    (soft voices still count), a noisy room a higher one (the fan doesn't).
+    """
+    if not noise_levels:
+        return SilenceDetector.threshold
+    noise = float(np.percentile(noise_levels, 90))
+    return min(MAX_THRESHOLD, max(MIN_THRESHOLD, noise * NOISE_MARGIN))
+
+
 def collect_utterance(
     next_chunk: Callable[[], Audio],
     detector: SilenceDetector | None = None,
     preroll_chunks: int = PREROLL_CHUNKS,
+    is_speech: IsSpeech | None = None,
 ) -> Audio | None:
     """Collect one utterance from a stream of chunks. Returns None if nobody spoke.
 
@@ -81,7 +109,9 @@ def collect_utterance(
     chunks: list[Audio] = []
     while True:
         chunk = next_chunk()
-        stop = detector.feed(rms(chunk))
+        stop = detector.feed_speech(
+            is_speech(chunk) if is_speech else rms(chunk) >= detector.threshold
+        )
         if detector.heard_speech:
             if not chunks:
                 chunks.extend(before)
@@ -93,6 +123,24 @@ def collect_utterance(
     if not detector.heard_speech:
         return None
     return np.concatenate(chunks)
+
+
+TARGET_PEAK = 0.9
+MAX_GAIN = 10.0
+
+
+def louder(audio: Audio) -> Audio:
+    """Turn a soft recording up, so you never have to shout.
+
+    Like a volume knob: multiply every sample so the loudest one reaches 0.9
+    (1.0 is the maximum). The boost is capped at 10x, so a nearly silent
+    recording doesn't turn into loud hiss, and loud audio is never turned down.
+    """
+    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+    if peak == 0.0:
+        return audio
+    gain = min(MAX_GAIN, TARGET_PEAK / peak)
+    return audio * gain if gain > 1.0 else audio
 
 
 class Microphone:
@@ -109,6 +157,7 @@ class Microphone:
         import sounddevice as sd  # imported here so the rest of Jarvis works without a mic
 
         self._chunks: queue.Queue[Audio] = queue.Queue()
+        self.is_speech: IsSpeech | None = None  # None = judge by loudness
         self._stream = sd.InputStream(
             samplerate=SAMPLE_RATE,
             channels=1,
@@ -122,6 +171,12 @@ class Microphone:
         # Runs on the sound card's thread: just copy the chunk and hand it over.
         self._chunks.put(data[:, 0].copy())
 
+    def calibrate(self, seconds: float = 1.5) -> float:
+        """Listen to the room (please stay quiet) and return a speech threshold."""
+        self.flush()
+        levels = [rms(self._chunks.get()) for _ in range(round(seconds / CHUNK_SECONDS))]
+        return threshold_for(levels)
+
     def flush(self) -> None:
         """Throw away what was heard so far (for example Jarvis's own voice)."""
         while True:
@@ -134,4 +189,5 @@ class Microphone:
         """Record one utterance. Returns None if nobody spoke."""
         if flush:
             self.flush()
-        return collect_utterance(self._chunks.get, detector)
+        audio = collect_utterance(self._chunks.get, detector, is_speech=self.is_speech)
+        return None if audio is None else louder(audio)
