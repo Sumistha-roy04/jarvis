@@ -1,7 +1,7 @@
 import pytest
 
 from jarvis.core.agent import Agent
-from jarvis.core.llm import ChatResponse, HealthReport, Message, OllamaError
+from jarvis.core.llm import ChatResponse, HealthReport, Message, OllamaError, TextCallback
 from jarvis.main import chat, doctor, handle_command
 from jarvis.memory.store import MemoryStore
 
@@ -59,7 +59,12 @@ class ScriptedModel:
     def __init__(self, replies: list[str | Exception]) -> None:
         self._replies = iter(replies)
 
-    def chat(self, messages: list[Message], tools: list[Message] | None = None) -> ChatResponse:
+    def chat(
+        self,
+        messages: list[Message],
+        tools: list[Message] | None = None,
+        on_text: TextCallback | None = None,
+    ) -> ChatResponse:
         reply = next(self._replies)
         if isinstance(reply, Exception):
             raise reply
