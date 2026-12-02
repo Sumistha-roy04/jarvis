@@ -4,13 +4,28 @@ The model (about 150 MB for base.en) downloads automatically the first time
 and is cached, then everything runs offline on your CPU.
 """
 
+import logging
+import os
+import warnings
 from typing import Any
 
 from jarvis.voice.recorder import Audio
 
 
+def quiet_model_downloads() -> None:
+    """Hide harmless Hugging Face download warnings (no token, no symlinks on Windows).
+
+    Real errors still show; only these known, noisy warnings are silenced.
+    """
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    os.environ.setdefault("HF_HUB_VERBOSITY", "error")
+    logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
+    warnings.filterwarnings("ignore", category=UserWarning, module="huggingface_hub")
+
+
 class Transcriber:
     def __init__(self, model_size: str = "base.en") -> None:
+        quiet_model_downloads()
         from faster_whisper import WhisperModel
 
         # int8 = smaller, faster numbers; accurate enough for speech on a laptop CPU.
