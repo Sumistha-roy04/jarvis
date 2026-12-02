@@ -115,3 +115,18 @@ def test_saying_goodbye_ends_the_loop() -> None:
 def test_model_errors_are_spoken_not_crashing() -> None:
     spoken, _ = run_loop(turns=["", "q"], heard=["Hello"], fail=True)
     assert spoken[-1] == "Sorry, I can't reach my brain right now."
+
+
+def test_quiet_model_downloads_silences_hugging_face(monkeypatch: pytest.MonkeyPatch) -> None:
+    import logging
+
+    from jarvis.voice.stt import quiet_model_downloads
+
+    monkeypatch.delenv("HF_HUB_DISABLE_SYMLINKS_WARNING", raising=False)
+    monkeypatch.delenv("HF_HUB_VERBOSITY", raising=False)
+    quiet_model_downloads()
+    import os
+
+    assert os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] == "1"
+    assert os.environ["HF_HUB_VERBOSITY"] == "error"
+    assert logging.getLogger("huggingface_hub").level == logging.ERROR
