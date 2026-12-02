@@ -66,27 +66,47 @@ class Agent:
         self.last_tool_calls: list[str] = []
 
     def system_prompt(self) -> str:
-        """Instructions for the model: the rules, the current time, and remembered facts.
+        """Instructions for the model: the rules and everything Jarvis remembers about you.
 
-        The current time is included because old answers in the history mention old
-        times, and a small model may copy one instead of checking the clock. With the
-        time right here, it also needs no extra tool round to answer "what time is it".
+        This text stays the same from question to question, on purpose. Ollama keeps
+        what the model has already read, so if the start of the prompt (instructions,
+        tool descriptions, older history) is unchanged, the next question only has to
+        read the new part. That is why the current time is NOT here (see below).
         """
-        clock = self._now().strftime("%A, %d %B %Y, %I:%M %p")
-        prompt = f"{BASE_PROMPT}\n\nCurrent date and time: {clock}."
         facts = self._memory.list_facts()
         if not facts:
-            return prompt
+            return BASE_PROMPT
         remembered = "\n".join(f"- {fact.content}" for fact in facts)
-        return f"{prompt}\n\nThings the user asked you to remember:\n{remembered}"
+        return f"{BASE_PROMPT}\n\nThings the user asked you to remember:\n{remembered}"
 
     def build_messages(self, user_text: str) -> list[Message]:
+        """System prompt + recent history + the new question, stamped with the time.
+
+        The time goes with the newest message, the only part that changes anyway.
+        It's there because old answers in the history mention old times, and a small
+        model may copy one instead of checking. With the time right here, it also
+        needs no tool call to answer "what time is it".
+        """
         history: list[Message] = list(self._memory.recent_messages(self._history_limit))
+        clock = self._now().strftime("%A, %d %B %Y, %I:%M %p")
         return [
             {"role": "system", "content": self.system_prompt()},
             *history,
-            {"role": "user", "content": user_text},
+            {"role": "user", "content": f"{user_text}\n\n(Current date and time: {clock}.)"},
         ]
+
+    def warm_up(self, messages: list[Message]) -> None:
+        """Load the model and let it read the fixed part of the prompt ahead of time.
+
+        Build `messages` with build_messages() on the main thread, then call this from
+        a background thread (the memory database must only be used from one thread).
+        The answer is thrown away and nothing is saved; errors are only logged, since
+        warming up is a nice-to-have.
+        """
+        try:
+            self._model.chat(messages, tools=self._tools.schemas() or None)
+        except Exception:  # noqa: BLE001 - never let a warm-up crash Jarvis
+            log.warning("Warm-up failed; the first answer may be slower.", exc_info=True)
 
     def reply(self, user_text: str, on_text: TextCallback | None = None) -> str:
         """Answer one message, running tools as needed. Memory is saved only on success.

@@ -76,7 +76,8 @@ class FakeModel:
     ) -> ChatResponse:
         if self.fail:
             raise OllamaError("down")
-        content = f"You said: {messages[-1]['content']}"
+        question = messages[-1]["content"].split("\n\n")[0]  # drop the time stamp
+        content = f"You said: {question}"
         if on_text is not None:  # stream it in small pieces, like Ollama does
             for start in range(0, len(content), 3):
                 on_text(content[start : start + 3])
