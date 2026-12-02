@@ -15,6 +15,8 @@ No paid APIs: the AI model runs locally through [Ollama](https://ollama.com).
 - [x] Tool calling: time, calculator, weather (Open-Meteo), remember facts
 - [x] Web search (DuckDuckGo), Wikipedia, open websites
 - [x] Voice: push-to-talk, speech-to-text (faster-whisper), text-to-speech (Windows voices)
+- [x] Fast voice: streaming answers, speaks sentence by sentence, model warm-up
+- [x] Laptop control: play YouTube, open apps, volume and media keys, screenshots, lock
 - [ ] "Hey Jarvis" wake word
 - [ ] Web chat interface (FastAPI) and Docker image
 
@@ -53,7 +55,7 @@ uv run jarvis chat     # type to Jarvis
 uv run jarvis voice    # talk to Jarvis: press Enter, speak, hear the answer
 ```
 
-Inside the chat, type `/help` for commands such as `/remember my exam is on Friday`, `/facts`, `/forget 1` and `/tools`. Try asking "What's the weather in Kolkata?", "What is 18% of 2450?", "Who was Rabindranath Tagore?", "Search the latest news about ISRO" or "Open youtube.com".
+Inside the chat, type `/help` for commands such as `/remember my exam is on Friday`, `/facts`, `/forget 1` and `/tools`. Try asking "What's the weather in Kolkata?", "What is 18% of 2450?", "Who was Rabindranath Tagore?", "Search the latest news about ISRO", "Play lo-fi music on YouTube", "Open Notepad" or "Take a screenshot".
 
 Settings live in environment variables or a `.env` file. Copy `.env.example` to `.env` to change the model.
 
