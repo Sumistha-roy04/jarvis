@@ -119,9 +119,14 @@ def wake_word(
                 audio = listen_quietly()
                 if audio is None:
                     continue  # silence: keep waiting
-                rest = find_wake_word(quick_transcribe(audio))
+                said = quick_transcribe(audio)
+                rest = find_wake_word(said)
                 if rest is None:
-                    continue  # someone spoke, but not to Jarvis
+                    # Someone spoke, but not to Jarvis. Show what was heard, so a
+                    # misheard name ("Hey Travis") is easy to spot in the log.
+                    if said:
+                        print(f"(heard: {said!r} - no wake word)")
+                    continue
                 if rest:
                     # Request in the same breath: re-read it with the accurate model.
                     on_state("thinking")
