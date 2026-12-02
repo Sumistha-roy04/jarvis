@@ -7,13 +7,18 @@ then stay quiet for a moment, recording stops. This simple idea is called
 voice activity detection (VAD).
 """
 
+import queue
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
 SAMPLE_RATE = 16_000
 CHUNK_SECONDS = 0.1
+PREROLL_CHUNKS = 5  # keep 0.5 s from just before you started talking
 
 Audio = npt.NDArray[np.float32]
 
@@ -59,20 +64,74 @@ class SilenceDetector:
         return self._quiet_chunks >= self._to_chunks(self.silence_seconds)
 
 
-def record(detector: SilenceDetector | None = None) -> Audio | None:
-    """Record one utterance. Returns None if nobody spoke."""
-    import sounddevice as sd  # imported here so the rest of Jarvis works without a mic
+def collect_utterance(
+    next_chunk: Callable[[], Audio],
+    detector: SilenceDetector | None = None,
+    preroll_chunks: int = PREROLL_CHUNKS,
+) -> Audio | None:
+    """Collect one utterance from a stream of chunks. Returns None if nobody spoke.
 
+    Before you start talking, we keep only the last few quiet chunks (the
+    "pre-roll"). When speech begins, they are kept too, so the first sound of
+    your first word ("H" of "Hey") isn't cut off. Pure logic: tests feed it
+    fake chunks instead of a microphone.
+    """
     detector = detector or SilenceDetector()
-    frames = int(SAMPLE_RATE * detector.chunk_seconds)
+    before: deque[Audio] = deque(maxlen=preroll_chunks)
     chunks: list[Audio] = []
-    with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32") as stream:
-        while True:
-            data, _overflowed = stream.read(frames)
-            chunk: Audio = data[:, 0].copy()
+    while True:
+        chunk = next_chunk()
+        stop = detector.feed(rms(chunk))
+        if detector.heard_speech:
+            if not chunks:
+                chunks.extend(before)
             chunks.append(chunk)
-            if detector.feed(rms(chunk)):
-                break
+        else:
+            before.append(chunk)
+        if stop:
+            break
     if not detector.heard_speech:
         return None
     return np.concatenate(chunks)
+
+
+class Microphone:
+    """A microphone that stays on the whole time.
+
+    Opening a microphone takes a moment, and while Whisper is busy reading one
+    recording, nobody is listening. Anything you say in that gap is lost, which
+    is why you had to repeat "Hey Jarvis". Here the sound card keeps writing
+    chunks into a queue on its own thread (a callback), so nothing is missed:
+    the next recording simply starts with what is already waiting.
+    """
+
+    def __init__(self) -> None:
+        import sounddevice as sd  # imported here so the rest of Jarvis works without a mic
+
+        self._chunks: queue.Queue[Audio] = queue.Queue()
+        self._stream = sd.InputStream(
+            samplerate=SAMPLE_RATE,
+            channels=1,
+            dtype="float32",
+            blocksize=int(SAMPLE_RATE * CHUNK_SECONDS),
+            callback=self._on_audio,
+        )
+        self._stream.start()
+
+    def _on_audio(self, data: Any, _frames: int, _time: Any, _status: Any) -> None:
+        # Runs on the sound card's thread: just copy the chunk and hand it over.
+        self._chunks.put(data[:, 0].copy())
+
+    def flush(self) -> None:
+        """Throw away what was heard so far (for example Jarvis's own voice)."""
+        while True:
+            try:
+                self._chunks.get_nowait()
+            except queue.Empty:
+                return
+
+    def record(self, detector: SilenceDetector | None = None, flush: bool = False) -> Audio | None:
+        """Record one utterance. Returns None if nobody spoke."""
+        if flush:
+            self.flush()
+        return collect_utterance(self._chunks.get, detector)
