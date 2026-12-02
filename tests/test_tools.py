@@ -13,7 +13,7 @@ from jarvis.tools.clock import make_time_tool
 from jarvis.tools.memory_tools import make_remember_tool
 from jarvis.tools.weather import make_weather_tool
 from jarvis.tools.web_search import make_search_tool
-from jarvis.tools.wikipedia import make_wikipedia_tool
+from jarvis.tools.wikipedia import USER_AGENT, make_wikipedia_tool
 
 # ----- registry -----
 
@@ -177,6 +177,21 @@ def test_wikipedia_returns_summary_with_source() -> None:
 def test_wikipedia_no_match() -> None:
     tool = make_wikipedia_tool(http=wikipedia_server(found=False))
     assert tool.run(topic="tagore") == "Wikipedia has no article matching 'tagore'."
+
+
+def test_wikipedia_failure_points_the_model_to_web_search() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, request=request)
+
+    tool = make_wikipedia_tool(http=httpx.Client(transport=httpx.MockTransport(handler)))
+    result = tool.run(topic="tagore")
+    assert result.startswith("Wikipedia is not reachable right now")
+    assert result.endswith("Use web_search instead.")
+
+
+def test_wikipedia_user_agent_has_contact_details() -> None:
+    # Wikipedia refuses clients that don't say how to reach their maintainer.
+    assert "https://github.com/" in USER_AGENT
 
 
 # ----- open website -----
