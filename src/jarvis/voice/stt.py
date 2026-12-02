@@ -33,6 +33,16 @@ REQUEST_PROMPT = (
 WAKE_PROMPT = "Hey Jarvis."
 
 
+def with_vocabulary(prompt: str, vocabulary: str) -> str:
+    """Add your own words (names, places, apps) to Whisper's hint.
+
+    Whisper only looks at the last ~220 tokens of the prompt, so keep the list
+    to the words it actually gets wrong.
+    """
+    words = ", ".join(word.strip() for word in vocabulary.split(",") if word.strip())
+    return f"{prompt} {words}." if words else prompt
+
+
 class Transcriber:
     """Turns audio into text.
 

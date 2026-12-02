@@ -64,6 +64,26 @@ class SilenceDetector:
         return self._quiet_chunks >= self._to_chunks(self.silence_seconds)
 
 
+# Speech must be this many times louder than the room's background noise.
+NOISE_MARGIN = 3.0
+MIN_THRESHOLD = 0.008  # never so low that a fan or keyboard counts as talking
+MAX_THRESHOLD = 0.08  # never so high that normal speech is missed
+
+
+def threshold_for(noise_levels: list[float]) -> float:
+    """Pick the "is someone talking?" loudness for this room.
+
+    We listen to the room for a moment while nobody talks and take a high
+    percentile (90%) of the noise, so one short click doesn't count. Speech must
+    be NOISE_MARGIN times louder than that. A quiet room gets a low threshold
+    (soft voices still count), a noisy room a higher one (the fan doesn't).
+    """
+    if not noise_levels:
+        return SilenceDetector.threshold
+    noise = float(np.percentile(noise_levels, 90))
+    return min(MAX_THRESHOLD, max(MIN_THRESHOLD, noise * NOISE_MARGIN))
+
+
 def collect_utterance(
     next_chunk: Callable[[], Audio],
     detector: SilenceDetector | None = None,
@@ -121,6 +141,12 @@ class Microphone:
     def _on_audio(self, data: Any, _frames: int, _time: Any, _status: Any) -> None:
         # Runs on the sound card's thread: just copy the chunk and hand it over.
         self._chunks.put(data[:, 0].copy())
+
+    def calibrate(self, seconds: float = 1.5) -> float:
+        """Listen to the room (please stay quiet) and return a speech threshold."""
+        self.flush()
+        levels = [rms(self._chunks.get()) for _ in range(round(seconds / CHUNK_SECONDS))]
+        return threshold_for(levels)
 
     def flush(self) -> None:
         """Throw away what was heard so far (for example Jarvis's own voice)."""

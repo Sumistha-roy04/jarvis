@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     speech_rate: int = 180  # text-to-speech words per minute
     silence_seconds: float = 2.0  # how long a pause ends your turn in voice mode
     wake_whisper_model: str = "base.en"  # small, fast model that only listens for "Jarvis"
+    # Your own words, comma-separated, so speech-to-text spells them right.
+    vocabulary: str = ""
+    # Loudness that counts as speech. Empty = measure the room at start (recommended).
+    mic_threshold: float | None = None
 
     @property
     def db_path(self) -> Path:
