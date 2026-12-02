@@ -55,6 +55,8 @@ def voice_chat(
             print(f"[error] {exc}")
             speak("Sorry, I can't reach my brain right now.")
             continue
+        for used in agent.last_tool_calls:
+            print(f"         [tool] {used}")
         print(f"jarvis > {answer}")
         thought_in = time.perf_counter() - started
         print(f"         (speech-to-text {heard_in:.1f}s, thinking {thought_in:.1f}s)")

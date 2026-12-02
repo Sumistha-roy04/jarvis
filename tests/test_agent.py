@@ -1,8 +1,9 @@
+from datetime import datetime
 from typing import Any
 
 import pytest
 
-from jarvis.core.agent import BASE_PROMPT, MAX_TOOL_ROUNDS, Agent
+from jarvis.core.agent import BASE_PROMPT, MAX_TOOL_ROUNDS, Agent, describe_tool_call
 from jarvis.core.llm import ChatResponse, Message, OllamaError, ToolCall
 from jarvis.memory.store import MemoryStore
 from jarvis.tools.base import Tool, ToolRegistry
@@ -78,7 +79,8 @@ def test_history_limit_caps_what_is_sent() -> None:
 def test_facts_go_into_the_system_prompt() -> None:
     memory = MemoryStore(":memory:")
     agent = Agent(FakeModel(), memory)
-    assert agent.system_prompt() == BASE_PROMPT
+    assert agent.system_prompt().startswith(BASE_PROMPT)
+    assert "remember" not in agent.system_prompt()
     memory.add_fact("My exam is on Friday")
     assert "- My exam is on Friday" in agent.system_prompt()
 
@@ -127,3 +129,29 @@ def test_last_stats_has_one_entry_per_model_call() -> None:
 
     agent.reply("second")  # the fake now always answers directly
     assert len(agent.last_stats) == 1  # reset on every reply
+
+
+def test_current_time_is_in_the_system_prompt() -> None:
+    fixed = datetime(2026, 12, 2, 18, 51)
+    agent = Agent(FakeModel(), MemoryStore(":memory:"), now=lambda: fixed)
+    assert "Current date and time: Wednesday, 02 December 2026, 06:51 PM." in (
+        agent.system_prompt()
+    )
+
+
+def test_tool_calls_of_the_last_reply_are_recorded() -> None:
+    model = FakeModel(asks_for("echo", text="hi"), text("done"))
+    agent = Agent(model, MemoryStore(":memory:"), tools=ToolRegistry([echo_tool()]))
+
+    agent.reply("first")
+    assert agent.last_tool_calls == ["echo(text='hi') -> echo: hi"]
+
+    agent.reply("second")
+    assert agent.last_tool_calls == []
+
+
+def test_describe_tool_call_keeps_results_short_and_on_one_line() -> None:
+    line = describe_tool_call("wikipedia", {"topic": "Tagore"}, "Rabindranath\n" + "x" * 100)
+    assert line.startswith("wikipedia(topic='Tagore') -> Rabindranath x")
+    assert line.endswith("...")
+    assert "\n" not in line
