@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     history_limit: int = 20  # how many past messages are sent to the model each turn
     whisper_model: str = "base.en"  # speech-to-text size: tiny.en, base.en, small.en, ...
     speech_rate: int = 180  # text-to-speech words per minute
+    silence_seconds: float = 2.0  # how long a pause ends your turn in voice mode
 
     @property
     def db_path(self) -> Path:
