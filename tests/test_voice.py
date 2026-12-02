@@ -8,7 +8,7 @@ from jarvis.core.llm import ChatResponse, Message, OllamaError, TextCallback
 from jarvis.memory.store import MemoryStore
 from jarvis.voice.background import BackgroundSpeaker
 from jarvis.voice.loop import voice_chat
-from jarvis.voice.recorder import Audio, SilenceDetector, rms
+from jarvis.voice.recorder import Audio, SilenceDetector, collect_utterance, rms
 from jarvis.voice.sentences import SentenceSplitter
 from jarvis.voice.tts import clean_for_speech
 from jarvis.voice.wake import (
@@ -16,10 +16,53 @@ from jarvis.voice.wake import (
     RequestSource,
     find_wake_word,
     push_to_talk,
+    sounds_like_jarvis,
     wake_word,
 )
 
 # ----- loudness and silence detection -----
+
+
+def chunks_of(levels: list[float]) -> list[Audio]:
+    """Fake microphone chunks: chunk i has loudness levels[i]."""
+    return [np.full(10, level, dtype=np.float32) for level in levels]
+
+
+def test_utterance_keeps_a_little_audio_from_before_speech() -> None:
+    # quiet x4, speech x2, quiet x3 -> stop. Pre-roll keeps the last 2 quiet chunks.
+    levels = [0.01, 0.02, 0.03, 0.04, 0.5, 0.6, 0.0, 0.0, 0.0]
+    chunks = iter(chunks_of(levels))
+    detector = SilenceDetector(threshold=0.1, silence_seconds=0.3, chunk_seconds=0.1)
+
+    audio = collect_utterance(lambda: next(chunks), detector, preroll_chunks=2)
+
+    assert audio is not None
+    starts = [round(float(x), 2) for x in audio[::10]]
+    assert starts == [0.03, 0.04, 0.5, 0.6, 0.0, 0.0, 0.0]
+
+
+def test_utterance_is_none_when_nobody_speaks() -> None:
+    chunks = iter(chunks_of([0.0] * 5))
+    detector = SilenceDetector(threshold=0.1, wait_seconds=0.5, chunk_seconds=0.1)
+    assert collect_utterance(lambda: next(chunks), detector) is None
+
+
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [
+        ("Jarvis", True),
+        ("jervis", True),
+        ("Charvis", True),
+        ("Garvis", True),
+        ("Jarvis's", True),
+        ("Travis", False),
+        ("Davis", False),
+        ("service", False),
+        ("jar", False),
+    ],
+)
+def test_sounds_like_jarvis(word: str, expected: bool) -> None:
+    assert sounds_like_jarvis(word) is expected
 
 
 def test_rms_of_silence_and_sound() -> None:
@@ -269,6 +312,9 @@ def test_background_speaker_keeps_order_and_survives_errors() -> None:
         ("hey JARVIS!", ""),
         ("I watched a movie about travel", None),
         ("The Jarvisville bus is late", None),
+        ("Hey Jarbis, open YouTube", "open YouTube"),
+        ("Hi Javis.", ""),
+        ("Hey Travis, how are you?", None),
     ],
 )
 def test_find_wake_word(said: str, expected: str | None) -> None:
@@ -360,3 +406,37 @@ def test_wake_word_shows_listening_then_thinking() -> None:
     )
     source(lambda _text: None)
     assert states == ["listening", "thinking"]
+
+
+def test_wake_word_ignores_old_audio_before_listening() -> None:
+    """Jarvis's own voice is in the mic queue: it must be flushed before listening."""
+    events: list[str] = []
+    audio = np.zeros(1, dtype=np.float32)
+
+    def listen() -> Audio | None:
+        events.append("listen")
+        return audio
+
+    source = wake_word(
+        listen_quietly=listen,
+        quick_transcribe=lambda _a: "Jarvis",
+        listen=listen,
+        transcribe=lambda _a: "What's the time?",
+        flush=lambda: events.append("flush"),
+    )
+    source(lambda text: events.append(f"say {text}"))
+    assert events == ["flush", "listen", "say Yes?", "flush", "listen"]
+
+
+def test_push_to_talk_flushes_before_listening() -> None:
+    events: list[str] = []
+
+    def listen() -> Audio | None:
+        events.append("listen")
+        return None
+
+    source = push_to_talk(
+        listen, lambda _a: "", wait_for_turn=lambda: "", flush=lambda: events.append("flush")
+    )
+    source(lambda _text: None)
+    assert events == ["flush", "listen"]
