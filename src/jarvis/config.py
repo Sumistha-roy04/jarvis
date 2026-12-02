@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     request_timeout_s: float = 120.0
     data_dir: Path = Path("data")  # where the memory database lives (git-ignored)
     history_limit: int = 20  # how many past messages are sent to the model each turn
+    whisper_model: str = "base.en"  # speech-to-text size: tiny.en, base.en, small.en, ...
+    speech_rate: int = 180  # text-to-speech words per minute
 
     @property
     def db_path(self) -> Path:
