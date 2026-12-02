@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 import httpx
 import pytest
@@ -6,10 +7,13 @@ import pytest
 from jarvis.memory.store import MemoryStore
 from jarvis.tools import default_tools
 from jarvis.tools.base import Tool, ToolRegistry
+from jarvis.tools.browser import make_open_website_tool
 from jarvis.tools.calculator import calculator_tool, evaluate
 from jarvis.tools.clock import make_time_tool
 from jarvis.tools.memory_tools import make_remember_tool
 from jarvis.tools.weather import make_weather_tool
+from jarvis.tools.web_search import make_search_tool
+from jarvis.tools.wikipedia import make_wikipedia_tool
 
 # ----- registry -----
 
@@ -29,7 +33,15 @@ def test_registry_reports_errors_as_text_instead_of_crashing() -> None:
 
 def test_default_tools_have_valid_schemas() -> None:
     registry = default_tools(MemoryStore(":memory:"))
-    assert registry.names() == ["calculate", "get_current_time", "get_weather", "remember_fact"]
+    assert registry.names() == [
+        "calculate",
+        "get_current_time",
+        "get_weather",
+        "open_website",
+        "remember_fact",
+        "web_search",
+        "wikipedia",
+    ]
     for schema in registry.schemas():
         assert schema["type"] == "function"
         assert schema["function"]["description"]
@@ -111,3 +123,89 @@ def test_remember_tool_saves_to_memory() -> None:
     assert tool.run(fact="User likes cricket") == "Saved."
     assert tool.run(fact="User likes cricket") == "I already knew that."
     assert [f.content for f in memory.list_facts()] == ["User likes cricket"]
+
+
+# ----- web search (fake search function) -----
+
+
+def test_web_search_formats_results() -> None:
+    def fake_search(query: str, max_results: int) -> list[dict[str, Any]]:
+        assert query == "IPL 2026 winner"
+        assert max_results == 5
+        return [{"title": "IPL final", "body": "Team X won.", "href": "https://example.com/ipl"}]
+
+    tool = make_search_tool(search=fake_search)
+    assert tool.run(query="IPL 2026 winner") == (
+        "1. IPL final\n   Team X won.\n   Source: https://example.com/ipl"
+    )
+
+
+def test_web_search_no_results() -> None:
+    tool = make_search_tool(search=lambda query, n: [])
+    assert tool.run(query="zzzz") == "No web results for 'zzzz'."
+
+
+# ----- wikipedia (fake Wikipedia server) -----
+
+
+def wikipedia_server(found: bool = True) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/search/page"):
+            assert request.url.params["q"] == "tagore"
+            pages = [{"key": "Rabindranath_Tagore"}] if found else []
+            return httpx.Response(200, json={"pages": pages})
+        assert request.url.path.endswith("/page/summary/Rabindranath_Tagore")
+        return httpx.Response(
+            200,
+            json={
+                "title": "Rabindranath Tagore",
+                "extract": "Bengali poet and writer.",
+                "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/R_T"}},
+            },
+        )
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_wikipedia_returns_summary_with_source() -> None:
+    tool = make_wikipedia_tool(http=wikipedia_server())
+    assert tool.run(topic="tagore") == (
+        "Rabindranath Tagore: Bengali poet and writer.\nSource: https://en.wikipedia.org/wiki/R_T"
+    )
+
+
+def test_wikipedia_no_match() -> None:
+    tool = make_wikipedia_tool(http=wikipedia_server(found=False))
+    assert tool.run(topic="tagore") == "Wikipedia has no article matching 'tagore'."
+
+
+# ----- open website -----
+
+
+@pytest.mark.parametrize(
+    ("url", "opened"),
+    [("youtube.com", "https://youtube.com"), ("http://example.com", "http://example.com")],
+)
+def test_open_website_adds_https_and_opens(url: str, opened: str) -> None:
+    seen: list[str] = []
+
+    def opener(url: str) -> bool:
+        seen.append(url)
+        return True
+
+    tool = make_open_website_tool(opener=opener)
+    assert tool.run(url=url) == f"Opened {opened} in the browser."
+    assert seen == [opened]
+
+
+@pytest.mark.parametrize("url", ["file:///C:/Windows/system32", "javascript:alert(1)", "https://"])
+def test_open_website_refuses_non_web_links(url: str) -> None:
+    seen: list[str] = []
+
+    def opener(url: str) -> bool:
+        seen.append(url)
+        return True
+
+    tool = make_open_website_tool(opener=opener)
+    assert tool.run(url=url) == "I can only open http or https web addresses."
+    assert seen == []

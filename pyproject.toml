@@ -3,13 +3,14 @@
 
 [project]
 name = "jarvis"
-version = "0.1.0"
+version = "0.4.0"
 description = "A free, local, voice-enabled AI assistant built with Python, Ollama and FastAPI"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 authors = [{ name = "Sumistha Roy" }]
 dependencies = [
+    "ddgs>=9.16",              # DuckDuckGo web search, no API key
     "httpx>=0.27",             # HTTP client, used to talk to the local Ollama server
     "pydantic-settings>=2.4",  # typed settings loaded from environment variables / .env
 ]
