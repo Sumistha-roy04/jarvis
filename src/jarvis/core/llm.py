@@ -5,6 +5,8 @@ exactly like an app would call a cloud AI API, except it runs on your laptop.
 API reference: https://github.com/ollama/ollama/blob/main/docs/api.md
 """
 
+import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,6 +17,9 @@ from jarvis.config import Settings
 # A chat message, e.g. {"role": "user", "content": "Hi"}. Tool messages carry extra keys,
 # so the values are typed as Any.
 Message = dict[str, Any]
+
+# Called with each new piece of text as the model writes it (streaming).
+TextCallback = Callable[[str], None]
 
 
 class OllamaError(RuntimeError):
@@ -121,17 +126,24 @@ class OllamaClient:
             installed_models=models,
         )
 
-    def chat(self, messages: list[Message], tools: list[Message] | None = None) -> ChatResponse:
+    def chat(
+        self,
+        messages: list[Message],
+        tools: list[Message] | None = None,
+        on_text: TextCallback | None = None,
+    ) -> ChatResponse:
         """Send a conversation (and optionally the list of tools) and return the reply.
 
         `messages` looks like [{"role": "user", "content": "Hello"}].
         `tools` describes functions the model may ask us to call (see jarvis.tools).
+        `on_text`, if given, turns on streaming: it is called with each new piece of
+        text as soon as the model writes it, so the voice can start talking early.
         """
         payload: Message = {
             "model": self._settings.model,
             "messages": messages,
-            "stream": False,
-            # Keep the model loaded between messages. Loading 4.7 GB from disk takes
+            "stream": on_text is not None,
+            # Keep the model loaded between messages. Loading it from disk takes
             # seconds, so unloading after Ollama's default 5 idle minutes makes the
             # next reply slow.
             "keep_alive": self._settings.keep_alive,
@@ -139,12 +151,15 @@ class OllamaClient:
         if tools:
             payload["tools"] = tools
         try:
-            response = self._http.post("/api/chat", json=payload)
-            response.raise_for_status()
+            if on_text is None:
+                response = self._http.post("/api/chat", json=payload)
+                response.raise_for_status()
+                data: Message = response.json()
+            else:
+                data = self._stream(payload, on_text)
         except httpx.HTTPError as exc:
             raise OllamaError(f"Could not get a reply from Ollama: {exc}") from exc
 
-        data: Message = response.json()
         message: Message = data["message"]
         calls = [
             ToolCall(name=c["function"]["name"], arguments=c["function"].get("arguments") or {})
@@ -156,3 +171,32 @@ class OllamaClient:
             raw_message=message,
             stats=ChatStats.from_ollama(data),
         )
+
+    def _stream(self, payload: Message, on_text: TextCallback) -> Message:
+        """Read a streamed reply: one JSON object per line, the last one has "done": true.
+
+        We pass each text piece to `on_text` and rebuild the full message at the end,
+        so the rest of Jarvis sees the same shape as a non-streamed reply.
+        """
+        parts: list[str] = []
+        tool_calls: list[Message] = []
+        final: Message = {}
+        with self._http.stream("POST", "/api/chat", json=payload) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if not line.strip():
+                    continue
+                chunk: Message = json.loads(line)
+                if "error" in chunk:
+                    raise OllamaError(f"Ollama reported an error: {chunk['error']}")
+                piece = (chunk.get("message") or {}).get("content", "")
+                if piece:
+                    parts.append(piece)
+                    on_text(piece)
+                tool_calls.extend((chunk.get("message") or {}).get("tool_calls") or [])
+                if chunk.get("done"):
+                    final = chunk
+        message: Message = {"role": "assistant", "content": "".join(parts)}
+        if tool_calls:
+            message["tool_calls"] = tool_calls
+        return {**final, "message": message}
