@@ -17,10 +17,13 @@ import numpy as np
 import numpy.typing as npt
 
 SAMPLE_RATE = 16_000
-CHUNK_SECONDS = 0.1
+# 96 ms = 1536 samples = exactly 3 windows of the neural voice detector (vad.py).
+CHUNK_SECONDS = 0.096
 PREROLL_CHUNKS = 5  # keep 0.5 s from just before you started talking
 
 Audio = npt.NDArray[np.float32]
+# Answers "is someone talking in this chunk?". Loudness by default, or a neural net.
+IsSpeech = Callable[[Audio], bool]
 
 
 def rms(chunk: Audio) -> float:
@@ -50,8 +53,12 @@ class SilenceDetector:
 
     def feed(self, loudness: float) -> bool:
         """Add one chunk's loudness. Returns True when recording should stop."""
+        return self.feed_speech(loudness >= self.threshold)
+
+    def feed_speech(self, speaking: bool) -> bool:
+        """Add one chunk: was someone talking? Returns True when recording should stop."""
         self._chunks += 1
-        if loudness >= self.threshold:
+        if speaking:
             self.heard_speech = True
             self._quiet_chunks = 0
         elif self.heard_speech:
@@ -88,6 +95,7 @@ def collect_utterance(
     next_chunk: Callable[[], Audio],
     detector: SilenceDetector | None = None,
     preroll_chunks: int = PREROLL_CHUNKS,
+    is_speech: IsSpeech | None = None,
 ) -> Audio | None:
     """Collect one utterance from a stream of chunks. Returns None if nobody spoke.
 
@@ -101,7 +109,9 @@ def collect_utterance(
     chunks: list[Audio] = []
     while True:
         chunk = next_chunk()
-        stop = detector.feed(rms(chunk))
+        stop = detector.feed_speech(
+            is_speech(chunk) if is_speech else rms(chunk) >= detector.threshold
+        )
         if detector.heard_speech:
             if not chunks:
                 chunks.extend(before)
@@ -113,6 +123,24 @@ def collect_utterance(
     if not detector.heard_speech:
         return None
     return np.concatenate(chunks)
+
+
+TARGET_PEAK = 0.9
+MAX_GAIN = 10.0
+
+
+def louder(audio: Audio) -> Audio:
+    """Turn a soft recording up, so you never have to shout.
+
+    Like a volume knob: multiply every sample so the loudest one reaches 0.9
+    (1.0 is the maximum). The boost is capped at 10x, so a nearly silent
+    recording doesn't turn into loud hiss, and loud audio is never turned down.
+    """
+    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+    if peak == 0.0:
+        return audio
+    gain = min(MAX_GAIN, TARGET_PEAK / peak)
+    return audio * gain if gain > 1.0 else audio
 
 
 class Microphone:
@@ -129,6 +157,7 @@ class Microphone:
         import sounddevice as sd  # imported here so the rest of Jarvis works without a mic
 
         self._chunks: queue.Queue[Audio] = queue.Queue()
+        self.is_speech: IsSpeech | None = None  # None = judge by loudness
         self._stream = sd.InputStream(
             samplerate=SAMPLE_RATE,
             channels=1,
@@ -160,4 +189,5 @@ class Microphone:
         """Record one utterance. Returns None if nobody spoke."""
         if flush:
             self.flush()
-        return collect_utterance(self._chunks.get, detector)
+        audio = collect_utterance(self._chunks.get, detector, is_speech=self.is_speech)
+        return None if audio is None else louder(audio)
