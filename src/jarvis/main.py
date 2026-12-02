@@ -7,10 +7,11 @@ uv run jarvis chat     # chat with Jarvis (remembers across sessions)
 import argparse
 import logging
 import sys
+import threading
 import time
 
 from jarvis import __version__
-from jarvis.config import get_settings
+from jarvis.config import Settings, get_settings
 from jarvis.core.agent import Agent
 from jarvis.core.llm import OllamaClient, OllamaError, describe_stats
 from jarvis.memory.store import MemoryStore
@@ -98,16 +99,30 @@ def chat(agent: Agent, memory: MemoryStore, tool_names: list[str] | None = None)
         print(f"         ({elapsed:.1f}s{'; ' + details if details else ''})")
 
 
-def run_voice(agent: Agent, whisper_model: str, speech_rate: int) -> int:
+def start_warm_up(agent: Agent) -> threading.Thread:
+    """Warm the model up in the background, so the first answer isn't the slowest."""
+    messages = agent.build_messages("Hello")  # built here: the database stays on this thread
+    thread = threading.Thread(target=agent.warm_up, args=(messages,), daemon=True)
+    thread.start()
+    return thread
+
+
+def run_voice(agent: Agent, settings: Settings) -> int:
     """Load the voice parts (slow the first time: Whisper downloads its model)."""
     from jarvis.voice.loop import voice_chat
-    from jarvis.voice.recorder import record
+    from jarvis.voice.recorder import SilenceDetector, record
     from jarvis.voice.stt import Transcriber
     from jarvis.voice.tts import Speaker
 
-    print(f"Loading speech model '{whisper_model}' (first run downloads it)...")
+    # The model warms up while Whisper loads: two slow steps at the same time.
+    start_warm_up(agent)
+    print(f"Loading speech model '{settings.whisper_model}' (first run downloads it)...")
+    transcriber = Transcriber(settings.whisper_model)
     return voice_chat(
-        agent, listen=record, transcribe=Transcriber(whisper_model), speak=Speaker(speech_rate)
+        agent,
+        listen=lambda: record(SilenceDetector(silence_seconds=settings.silence_seconds)),
+        transcribe=transcriber,
+        speak=Speaker(settings.speech_rate),
     )
 
 
@@ -130,7 +145,8 @@ def main(argv: list[str] | None = None) -> int:
         tools = default_tools(memory)
         agent = Agent(client, memory, tools=tools, history_limit=settings.history_limit)
         if args.command == "voice":
-            return run_voice(agent, settings.whisper_model, settings.speech_rate)
+            return run_voice(agent, settings)
+        start_warm_up(agent)
         return chat(agent, memory, tools.names())
     finally:
         memory.close()
