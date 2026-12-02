@@ -24,8 +24,10 @@ log = logging.getLogger(__name__)
 BASE_PROMPT = (
     "You are Jarvis, a helpful, concise personal assistant running locally on the "
     "user's laptop. Answer clearly and briefly. Use the available tools when they help, "
-    "for example for the time, weather, arithmetic, facts or recent news, instead of "
-    "guessing. When you use web results, mention where the information came from."
+    "for example for weather, arithmetic, facts or recent news, instead of "
+    "guessing. When you use web results, mention where the information came from. "
+    "You can also act on the laptop: play YouTube, open apps and websites, change the "
+    "volume, take screenshots. After an action, confirm it in one short sentence."
 )
 
 # How much of a tool's result to show in the activity line printed after each reply.
