@@ -151,7 +151,20 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
     return voice_chat(agent, source, speak=Speaker(settings.speech_rate), on_state=on_state)
 
 
+def readable_output() -> None:
+    """Make printing safe and immediate, also when it goes to a log file.
+
+    When Jarvis runs hidden (autostart), its output is redirected to a file. Python
+    then (1) buffers output, so the log stays empty for a long time, and (2) on
+    Windows writes in an old encoding that crashes on characters like "₹" or Hindi.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+
+
 def main(argv: list[str] | None = None) -> int:
+    readable_output()
     parser = argparse.ArgumentParser(prog="jarvis", description="Your local AI assistant.")
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
     parser.add_argument(
