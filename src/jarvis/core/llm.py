@@ -77,7 +77,15 @@ class OllamaClient:
         `messages` looks like [{"role": "user", "content": "Hello"}].
         `tools` describes functions the model may ask us to call (see jarvis.tools).
         """
-        payload: Message = {"model": self._settings.model, "messages": messages, "stream": False}
+        payload: Message = {
+            "model": self._settings.model,
+            "messages": messages,
+            "stream": False,
+            # Keep the model loaded between messages. Loading 4.7 GB from disk takes
+            # seconds, so unloading after Ollama's default 5 idle minutes makes the
+            # next reply slow.
+            "keep_alive": self._settings.keep_alive,
+        }
         if tools:
             payload["tools"] = tools
         try:
