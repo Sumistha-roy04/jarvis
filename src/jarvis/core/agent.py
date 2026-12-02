@@ -13,7 +13,7 @@ That is the "one brain, many interfaces" idea from the design doc.
 import logging
 from typing import Protocol
 
-from jarvis.core.llm import ChatResponse, Message
+from jarvis.core.llm import ChatResponse, ChatStats, Message
 from jarvis.memory.store import MemoryStore
 from jarvis.tools.base import ToolRegistry
 
@@ -48,6 +48,8 @@ class Agent:
         self._memory = memory
         self._tools = tools or ToolRegistry([])
         self._history_limit = history_limit
+        # Timing of each model call made by the last reply(), for the speed report.
+        self.last_stats: list[ChatStats] = []
 
     def system_prompt(self) -> str:
         """Instructions for the model, including everything Jarvis remembers about you."""
@@ -69,9 +71,11 @@ class Agent:
         """Answer one message, running tools as needed. Memory is saved only on success."""
         messages = self.build_messages(user_text)
         schemas = self._tools.schemas() or None
+        self.last_stats = []
 
         for _ in range(MAX_TOOL_ROUNDS):
             response = self._model.chat(messages, tools=schemas)
+            self.last_stats.append(response.stats)
             if not response.tool_calls:
                 answer = response.content.strip()
                 break

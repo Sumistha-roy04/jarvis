@@ -38,6 +38,55 @@ class ToolCall:
     arguments: dict[str, Any]
 
 
+NS_PER_S = 1_000_000_000
+
+
+@dataclass(frozen=True)
+class ChatStats:
+    """Where the time went in one model call, as reported by Ollama.
+
+    A model works in two phases. First it *reads* the whole prompt (instructions,
+    tool descriptions, history, your question). Then it *writes* the answer one
+    token at a time. A token is a piece of a word, roughly 3/4 of an English word.
+    """
+
+    load_s: float = 0.0  # loading the model into memory (0 if it was already loaded)
+    read_tokens: int = 0
+    read_s: float = 0.0
+    wrote_tokens: int = 0
+    wrote_s: float = 0.0
+
+    @classmethod
+    def from_ollama(cls, data: Message) -> "ChatStats":
+        """Ollama reports durations in nanoseconds; convert them to seconds."""
+        return cls(
+            load_s=data.get("load_duration", 0) / NS_PER_S,
+            read_tokens=data.get("prompt_eval_count", 0),
+            read_s=data.get("prompt_eval_duration", 0) / NS_PER_S,
+            wrote_tokens=data.get("eval_count", 0),
+            wrote_s=data.get("eval_duration", 0) / NS_PER_S,
+        )
+
+
+def describe_stats(calls: list[ChatStats]) -> str:
+    """One line summary, e.g. 'model: 2 calls, read 1450 tokens (9.8s), wrote 40 (3.1s)'."""
+    if not calls:
+        return ""
+    read = sum(c.read_tokens for c in calls)
+    read_s = sum(c.read_s for c in calls)
+    wrote = sum(c.wrote_tokens for c in calls)
+    wrote_s = sum(c.wrote_s for c in calls)
+    load_s = sum(c.load_s for c in calls)
+    plural = "call" if len(calls) == 1 else "calls"
+    line = (
+        f"model: {len(calls)} {plural}, read {read} tokens ({read_s:.1f}s), "
+        f"wrote {wrote} tokens ({wrote_s:.1f}s)"
+    )
+    if load_s >= 0.5:
+        line += f", loading {load_s:.1f}s"
+    return line
+
+
 @dataclass(frozen=True)
 class ChatResponse:
     """What the model sent back: either text, tool calls, or both."""
@@ -45,6 +94,7 @@ class ChatResponse:
     content: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     raw_message: Message = field(default_factory=dict)
+    stats: ChatStats = field(default_factory=ChatStats)
 
 
 class OllamaClient:
@@ -94,11 +144,15 @@ class OllamaClient:
         except httpx.HTTPError as exc:
             raise OllamaError(f"Could not get a reply from Ollama: {exc}") from exc
 
-        message: Message = response.json()["message"]
+        data: Message = response.json()
+        message: Message = data["message"]
         calls = [
             ToolCall(name=c["function"]["name"], arguments=c["function"].get("arguments") or {})
             for c in message.get("tool_calls") or []
         ]
         return ChatResponse(
-            content=message.get("content", ""), tool_calls=calls, raw_message=message
+            content=message.get("content", ""),
+            tool_calls=calls,
+            raw_message=message,
+            stats=ChatStats.from_ollama(data),
         )
