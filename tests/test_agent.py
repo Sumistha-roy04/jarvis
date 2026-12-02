@@ -69,7 +69,8 @@ def test_previous_conversation_is_sent_to_the_model() -> None:
     sent = model.received[-1]
     assert sent[0]["role"] == "system"
     assert {"role": "user", "content": "My name is Sumi"} in sent
-    assert sent[-1] == {"role": "user", "content": "What is my name?"}
+    assert sent[-1]["role"] == "user"
+    assert sent[-1]["content"].startswith("What is my name?")
 
 
 def test_history_limit_caps_what_is_sent() -> None:
@@ -136,12 +137,38 @@ def test_last_stats_has_one_entry_per_model_call() -> None:
     assert len(agent.last_stats) == 1  # reset on every reply
 
 
-def test_current_time_is_in_the_system_prompt() -> None:
+def test_current_time_is_stamped_on_the_newest_message() -> None:
     fixed = datetime(2026, 12, 2, 18, 51)
-    agent = Agent(FakeModel(), MemoryStore(":memory:"), now=lambda: fixed)
-    assert "Current date and time: Wednesday, 02 December 2026, 06:51 PM." in (
-        agent.system_prompt()
+    model = FakeModel()
+    Agent(model, MemoryStore(":memory:"), now=lambda: fixed).reply("What time is it?")
+    assert model.received[0][-1]["content"] == (
+        "What time is it?\n\n(Current date and time: Wednesday, 02 December 2026, 06:51 PM.)"
     )
+
+
+def test_system_prompt_does_not_change_with_the_clock() -> None:
+    # A stable start of the prompt lets Ollama reuse what the model already read.
+    times = iter([datetime(2026, 12, 2, 18, 51), datetime(2026, 12, 2, 19, 30)])
+    model = FakeModel()
+    agent = Agent(model, MemoryStore(":memory:"), now=lambda: next(times))
+    agent.reply("first")
+    agent.reply("second")
+    assert model.received[0][0] == model.received[1][0]
+
+
+def test_warm_up_asks_the_model_but_saves_nothing() -> None:
+    memory = MemoryStore(":memory:")
+    model = FakeModel()
+    agent = Agent(model, memory, tools=ToolRegistry([echo_tool()]))
+    agent.warm_up(agent.build_messages("Hello"))
+    assert len(model.received) == 1
+    assert model.tools_sent[0] is not None  # tool descriptions are part of what gets cached
+    assert memory.recent_messages(10) == []
+
+
+def test_warm_up_failure_is_not_fatal() -> None:
+    agent = Agent(FakeModel(OllamaError("down")), MemoryStore(":memory:"))
+    agent.warm_up(agent.build_messages("Hello"))  # must not raise
 
 
 def test_tool_calls_of_the_last_reply_are_recorded() -> None:
