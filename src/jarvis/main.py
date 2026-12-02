@@ -116,7 +116,7 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
     from jarvis.voice.heard_log import logged
     from jarvis.voice.loop import voice_chat
     from jarvis.voice.recorder import Audio, Microphone, SilenceDetector
-    from jarvis.voice.stt import REQUEST_PROMPT, WAKE_PROMPT, Transcriber, with_vocabulary
+    from jarvis.voice.stt import REQUEST_PROMPT, Transcriber, wake_prompt, with_vocabulary
     from jarvis.voice.tts import Speaker
     from jarvis.voice.wake import push_to_talk, wake_word
 
@@ -157,7 +157,15 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
     if wake:
         print(f"Loading wake-word model '{settings.wake_whisper_model}'...")
         quick = logged(
-            Transcriber(settings.wake_whisper_model, prompt=WAKE_PROMPT), "wake", heard_log
+            Transcriber(
+                settings.wake_whisper_model,
+                prompt=wake_prompt(settings.wake_names),
+                # Our own voice detector already cut the audio; Whisper's second
+                # filter could throw away a short "Jarvis" said on its own.
+                vad_filter=False,
+            ),
+            "wake",
+            heard_log,
         )
         # While waiting for the name: keep each recording short, and never give up.
         source = wake_word(
@@ -171,12 +179,56 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
             transcribe=transcribe,
             on_state=on_state or (lambda _state: None),
             flush=mic.flush,
+            names=settings.wake_names,
         )
     else:
         source = push_to_talk(
             listen, transcribe, on_state=on_state or (lambda _state: None), flush=mic.flush
         )
     return voice_chat(agent, source, speak=Speaker(settings.speech_rate), on_state=on_state)
+
+
+def run_mic_test(settings: Settings) -> int:
+    """Show live what the microphone and the wake model hear (Ctrl+C to stop)."""
+    from jarvis.voice.mic_test import metered
+    from jarvis.voice.recorder import Audio, Microphone, SilenceDetector, collect_utterance, rms
+    from jarvis.voice.stt import Transcriber, wake_prompt
+    from jarvis.voice.vad import load_voice_detector
+    from jarvis.voice.wake import find_wake_word
+
+    print(f"Loading wake-word model '{settings.wake_whisper_model}'...")
+    quick = Transcriber(
+        settings.wake_whisper_model, prompt=wake_prompt(settings.wake_names), vad_filter=False
+    )
+    mic = Microphone()
+    print("Measuring room noise, please stay quiet...")
+    threshold = settings.mic_threshold or mic.calibrate()
+    detector = load_voice_detector()
+    if detector is None:
+        print(f"(no voice detector: using loudness above {threshold:.3f})")
+
+        def by_loudness(chunk: Audio) -> bool:
+            return rms(chunk) >= threshold
+
+        judge = metered(by_loudness, lambda: 0.0)
+    else:
+        judge = metered(detector, lambda: detector.last_probability)
+    names = ", ".join(settings.wake_names)
+    print(f"Say 'Hello {settings.wake_names[0].title()}' (wake words: {names}). Ctrl+C to stop.\n")
+    try:
+        while True:
+            audio = collect_utterance(
+                mic.next_chunk,
+                SilenceDetector(threshold=threshold, silence_seconds=0.6, wait_seconds=3600),
+                is_speech=judge,
+            )
+            if audio is None:
+                continue
+            said = quick(audio)
+            woke = find_wake_word(said, settings.wake_names) is not None
+            print(f"\n  heard: {said!r}  ->  {'WAKE WORD FOUND' if woke else 'no wake word'}\n")
+    except KeyboardInterrupt:
+        return 0
 
 
 def readable_output() -> None:
@@ -196,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="Your local AI assistant.")
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
     parser.add_argument(
-        "command", choices=["doctor", "chat", "voice", "autostart"], help="what to run"
+        "command", choices=["doctor", "chat", "voice", "autostart", "mic-test"], help="what to run"
     )
     parser.add_argument(
         "switch", nargs="?", choices=["on", "off"], help="autostart: on or off (default: on)"
@@ -217,6 +269,8 @@ def main(argv: list[str] | None = None) -> int:
         return code
 
     settings = get_settings()
+    if args.command == "mic-test":
+        return run_mic_test(settings)
     logging.basicConfig(
         level=settings.log_level.upper(), format="%(levelname)s %(name)s: %(message)s"
     )

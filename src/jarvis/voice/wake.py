@@ -43,10 +43,19 @@ _WORD = re.compile(r"[A-Za-z']+")
 SIMILAR_ENOUGH = 0.75
 
 
+# The names Jarvis answers to. Change them in .env: JARVIS_WAKE_WORDS=jarvis,alexa
+DEFAULT_NAMES = ("jarvis",)
+
+
+def sounds_like(word: str, name: str) -> bool:
+    """True if one written word is probably the given name."""
+    word = word.lower().removesuffix("'s").strip("'")
+    return SequenceMatcher(None, word, name.lower()).ratio() >= SIMILAR_ENOUGH
+
+
 def sounds_like_jarvis(word: str) -> bool:
     """True if one written word is probably the name "Jarvis"."""
-    word = word.lower().removesuffix("'s").strip("'")
-    return SequenceMatcher(None, word, "jarvis").ratio() >= SIMILAR_ENOUGH
+    return sounds_like(word, "jarvis")
 
 
 @dataclass(frozen=True)
@@ -71,14 +80,15 @@ def _ignore(_state: str) -> None:
     pass
 
 
-def find_wake_word(text: str) -> str | None:
-    """Return what was said after "Jarvis" ('' if nothing), or None if no wake word.
+def find_wake_word(text: str, names: tuple[str, ...] = DEFAULT_NAMES) -> str | None:
+    """Return what was said after the name ('' if nothing), or None if no wake word.
 
-    Each word is compared with "jarvis" by similarity (difflib), so small
-    spelling mistakes by speech-to-text still wake Jarvis up.
+    Each word is compared with each name by similarity (difflib), so small
+    spelling mistakes by speech-to-text still wake Jarvis up. A greeting in
+    front ("hey", "hello") is optional: only the name matters.
     """
     for match in _WORD.finditer(text):
-        if sounds_like_jarvis(match.group()):
+        if any(sounds_like(match.group(), name) for name in names):
             return text[match.end() :].lstrip(" ,.!?;:-").strip()
     return None
 
@@ -131,15 +141,17 @@ def wake_word(
     transcribe: Transcribe,
     on_state: OnState = _ignore,
     flush: Callable[[], None] = _nothing,
+    names: tuple[str, ...] = DEFAULT_NAMES,
 ) -> RequestSource:
-    """Wait for "Hey Jarvis", then take the request (said together or after "Yes?").
+    """Wait for the name, then take the request (said together or after "Yes?").
 
     `flush` throws away audio the microphone heard meanwhile, so Jarvis never
     listens to its own voice (its last answer, or its "Yes?").
     """
 
     def next_request(say: Say) -> Heard | None:
-        print("\n(waiting for 'Hey Jarvis'...  Ctrl+C to quit)")
+        called = " or ".join(f"'Hello {name.title()}'" for name in names)
+        print(f"\n(waiting for {called}...  Ctrl+C to quit)")
         flush()
         try:
             while True:
@@ -147,7 +159,7 @@ def wake_word(
                 if audio is None:
                     continue  # silence: keep waiting
                 said = quick_transcribe(audio)
-                rest = find_wake_word(said)
+                rest = find_wake_word(said, names)
                 if rest is None:
                     # Someone spoke, but not to Jarvis. Show what was heard, so a
                     # misheard name ("Hey Travis") is easy to spot in the log.
@@ -158,7 +170,7 @@ def wake_word(
                     # Request in the same breath: re-read it with the accurate model.
                     on_state("thinking")
                     heard = _timed(transcribe, audio)
-                    return Heard(find_wake_word(heard.text) or heard.text, heard.stt_seconds)
+                    return Heard(find_wake_word(heard.text, names) or heard.text, heard.stt_seconds)
                 on_state("listening")
                 say("Yes?")
                 flush()
