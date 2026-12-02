@@ -5,7 +5,7 @@
 A free, private, voice-enabled AI assistant that runs entirely on your own laptop.
 No paid APIs: the AI model runs locally through [Ollama](https://ollama.com).
 
-> Status: **v0.4, tools.** Text chat with a local model that remembers you and can use tools. Voice is next.
+> Status: **v0.5, voice.** Talk to Jarvis with your microphone; it remembers you, uses tools, and answers out loud.
 
 ## Features (roadmap)
 
@@ -14,7 +14,8 @@ No paid APIs: the AI model runs locally through [Ollama](https://ollama.com).
 - [x] Long-term memory (SQLite): conversation history and `/remember` facts
 - [x] Tool calling: time, calculator, weather (Open-Meteo), remember facts
 - [x] Web search (DuckDuckGo), Wikipedia, open websites
-- [ ] Voice: "Hey Jarvis" wake word, speech-to-text, text-to-speech
+- [x] Voice: push-to-talk, speech-to-text (faster-whisper), text-to-speech (Windows voices)
+- [ ] "Hey Jarvis" wake word
 - [ ] Web chat interface (FastAPI) and Docker image
 
 ## Architecture
@@ -48,7 +49,8 @@ uv sync
 
 # 4. Check your setup, then chat
 uv run jarvis doctor
-uv run jarvis chat
+uv run jarvis chat     # type to Jarvis
+uv run jarvis voice    # talk to Jarvis: press Enter, speak, hear the answer
 ```
 
 Inside the chat, type `/help` for commands such as `/remember my exam is on Friday`, `/facts`, `/forget 1` and `/tools`. Try asking "What's the weather in Kolkata?", "What is 18% of 2450?", "Who was Rabindranath Tagore?", "Search the latest news about ISRO" or "Open youtube.com".

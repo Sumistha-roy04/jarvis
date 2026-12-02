@@ -91,10 +91,23 @@ def chat(agent: Agent, memory: MemoryStore, tool_names: list[str] | None = None)
         print(f"jarvis > {reply}")
 
 
+def run_voice(agent: Agent, whisper_model: str, speech_rate: int) -> int:
+    """Load the voice parts (slow the first time: Whisper downloads its model)."""
+    from jarvis.voice.loop import voice_chat
+    from jarvis.voice.recorder import record
+    from jarvis.voice.stt import Transcriber
+    from jarvis.voice.tts import Speaker
+
+    print(f"Loading speech model '{whisper_model}' (first run downloads it)...")
+    return voice_chat(
+        agent, listen=record, transcribe=Transcriber(whisper_model), speak=Speaker(speech_rate)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="Your local AI assistant.")
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
-    parser.add_argument("command", choices=["doctor", "chat"], help="what to run")
+    parser.add_argument("command", choices=["doctor", "chat", "voice"], help="what to run")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -109,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         tools = default_tools(memory)
         agent = Agent(client, memory, tools=tools, history_limit=settings.history_limit)
+        if args.command == "voice":
+            return run_voice(agent, settings.whisper_model, settings.speech_rate)
         return chat(agent, memory, tools.names())
     finally:
         memory.close()

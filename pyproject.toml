@@ -3,7 +3,7 @@
 
 [project]
 name = "jarvis"
-version = "0.4.0"
+version = "0.5.0"
 description = "A free, local, voice-enabled AI assistant built with Python, Ollama and FastAPI"
 readme = "README.md"
 license = "MIT"
@@ -11,8 +11,12 @@ requires-python = ">=3.12"
 authors = [{ name = "Sumistha Roy" }]
 dependencies = [
     "ddgs>=9.16",              # DuckDuckGo web search, no API key
+    "faster-whisper>=1.1",     # speech-to-text, runs locally on the CPU
     "httpx>=0.27",             # HTTP client, used to talk to the local Ollama server
+    "numpy>=1.26",             # audio is handled as arrays of numbers
     "pydantic-settings>=2.4",  # typed settings loaded from environment variables / .env
+    "pyttsx3>=2.98",           # text-to-speech with the voices built into Windows
+    "sounddevice>=0.5",        # microphone access
 ]
 
 [project.scripts]
@@ -49,6 +53,11 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 python_version = "3.12"
 strict = true
 files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+# These libraries ship without type information.
+module = ["faster_whisper.*", "pyttsx3.*", "sounddevice.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
