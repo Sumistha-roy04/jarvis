@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     model: str = "qwen2.5:7b"
     log_level: str = "WARNING"  # set to INFO to see every tool call
     request_timeout_s: float = 120.0
+    keep_alive: str = "30m"  # how long Ollama keeps the model in memory between messages
     data_dir: Path = Path("data")  # where the memory database lives (git-ignored)
     history_limit: int = 20  # how many past messages are sent to the model each turn
     whisper_model: str = "base.en"  # speech-to-text size: tiny.en, base.en, small.en, ...

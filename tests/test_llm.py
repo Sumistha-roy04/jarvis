@@ -52,6 +52,7 @@ def test_chat_sends_conversation_and_returns_reply() -> None:
         body = json.loads(request.content)
         assert body["model"] == "qwen2.5:7b"
         assert body["stream"] is False
+        assert body["keep_alive"] == "30m"
         assert body["messages"][-1] == {"role": "user", "content": "Hi"}
         return httpx.Response(200, json={"message": {"role": "assistant", "content": "Hello!"}})
 

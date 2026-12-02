@@ -6,6 +6,7 @@ This is called dependency injection, and it is why we can test voice code on
 a server with no microphone or speakers.
 """
 
+import time
 from collections.abc import Callable
 
 from jarvis.core.agent import Agent
@@ -36,7 +37,9 @@ def voice_chat(
         if audio is None:
             print("(I didn't hear anything)")
             continue
+        started = time.perf_counter()
         text = transcribe(audio)
+        heard_in = time.perf_counter() - started
         if not text:
             print("(I couldn't make that out)")
             continue
@@ -45,6 +48,7 @@ def voice_chat(
             speak("Goodbye.")
             return 0
 
+        started = time.perf_counter()
         try:
             answer = agent.reply(text)
         except OllamaError as exc:
@@ -52,4 +56,6 @@ def voice_chat(
             speak("Sorry, I can't reach my brain right now.")
             continue
         print(f"jarvis > {answer}")
+        thought_in = time.perf_counter() - started
+        print(f"         (speech-to-text {heard_in:.1f}s, thinking {thought_in:.1f}s)")
         speak(answer)
