@@ -16,20 +16,14 @@ from collections.abc import Callable
 from jarvis.core.agent import Agent
 from jarvis.core.llm import OllamaError, describe_stats
 from jarvis.voice.background import BackgroundSpeaker
-from jarvis.voice.recorder import Audio
 from jarvis.voice.sentences import SentenceSplitter
+from jarvis.voice.wake import RequestSource
 
 STOP_WORDS = {"exit", "quit", "stop", "goodbye", "bye"}
 
 
-def voice_chat(
-    agent: Agent,
-    listen: Callable[[], Audio | None],
-    transcribe: Callable[[Audio], str],
-    speak: Callable[[str], None],
-    wait_for_turn: Callable[[], str] = lambda: input("\n[Enter] to talk, q to quit > "),
-) -> int:
-    """Push-to-talk: press Enter, speak, Jarvis answers out loud."""
+def voice_chat(agent: Agent, next_request: RequestSource, speak: Callable[[str], None]) -> int:
+    """Get a request (push-to-talk or wake word), answer it out loud, repeat."""
     speaker = BackgroundSpeaker(speak)
 
     def say_now(text: str) -> None:
@@ -38,27 +32,17 @@ def voice_chat(
 
     say_now("Jarvis online.")
     while True:
-        try:
-            if wait_for_turn().strip().lower() in {"q", "quit", "exit"}:
-                return 0
-        except (EOFError, KeyboardInterrupt):
+        heard = next_request(say_now)
+        if heard is None:
             return 0
-
-        print("listening...")
-        audio = listen()
-        if audio is None:
-            print("(I didn't hear anything)")
-            continue
-        started = time.perf_counter()
-        text = transcribe(audio)
-        heard_in = time.perf_counter() - started
+        text = heard.text
         if not text:
-            print("(I couldn't make that out)")
-            continue
+            continue  # the request source already said what went wrong
         print(f"you > {text}")
         if text.lower().strip(" .!?") in STOP_WORDS:
             say_now("Goodbye.")
             return 0
+        heard_in = heard.stt_seconds
 
         try:
             answer, first_words_after, total = answer_out_loud(agent, text, speaker)

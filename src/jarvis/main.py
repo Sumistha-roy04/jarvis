@@ -2,6 +2,8 @@
 
 uv run jarvis doctor   # check your setup
 uv run jarvis chat     # chat with Jarvis (remembers across sessions)
+uv run jarvis voice    # talk: press Enter, then speak
+uv run jarvis voice --wake   # hands-free: say "Hey Jarvis, ..."
 """
 
 import argparse
@@ -107,29 +109,46 @@ def start_warm_up(agent: Agent) -> threading.Thread:
     return thread
 
 
-def run_voice(agent: Agent, settings: Settings) -> int:
-    """Load the voice parts (slow the first time: Whisper downloads its model)."""
+def run_voice(agent: Agent, settings: Settings, wake: bool = False) -> int:
+    """Load the voice parts (slow the first time: Whisper downloads its models)."""
     from jarvis.voice.loop import voice_chat
-    from jarvis.voice.recorder import SilenceDetector, record
+    from jarvis.voice.recorder import Audio, SilenceDetector, record
     from jarvis.voice.stt import Transcriber
     from jarvis.voice.tts import Speaker
+    from jarvis.voice.wake import push_to_talk, wake_word
 
     # The model warms up while Whisper loads: two slow steps at the same time.
     start_warm_up(agent)
     print(f"Loading speech model '{settings.whisper_model}' (first run downloads it)...")
-    transcriber = Transcriber(settings.whisper_model)
-    return voice_chat(
-        agent,
-        listen=lambda: record(SilenceDetector(silence_seconds=settings.silence_seconds)),
-        transcribe=transcriber,
-        speak=Speaker(settings.speech_rate),
-    )
+    transcribe = Transcriber(settings.whisper_model)
+
+    def listen() -> Audio | None:
+        return record(SilenceDetector(silence_seconds=settings.silence_seconds))
+
+    if wake:
+        print(f"Loading wake-word model '{settings.wake_whisper_model}'...")
+        quick = Transcriber(settings.wake_whisper_model)
+        # While waiting for the name: keep each recording short, and never give up.
+        source = wake_word(
+            listen_quietly=lambda: record(
+                SilenceDetector(silence_seconds=1.0, max_seconds=8.0, wait_seconds=30.0)
+            ),
+            quick_transcribe=quick,
+            listen=listen,
+            transcribe=transcribe,
+        )
+    else:
+        source = push_to_talk(listen, transcribe)
+    return voice_chat(agent, source, speak=Speaker(settings.speech_rate))
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="Your local AI assistant.")
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
     parser.add_argument("command", choices=["doctor", "chat", "voice"], help="what to run")
+    parser.add_argument(
+        "--wake", action="store_true", help="voice mode: wait for 'Hey Jarvis' instead of Enter"
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -145,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         tools = default_tools(memory)
         agent = Agent(client, memory, tools=tools, history_limit=settings.history_limit)
         if args.command == "voice":
-            return run_voice(agent, settings)
+            return run_voice(agent, settings, wake=args.wake)
         start_warm_up(agent)
         return chat(agent, memory, tools.names())
     finally:
