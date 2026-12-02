@@ -33,6 +33,12 @@ REQUEST_PROMPT = (
 WAKE_PROMPT = "Hey Jarvis."
 
 
+def wake_prompt(names: tuple[str, ...]) -> str:
+    """Tell Whisper which names to expect, e.g. "Hello Jarvis. Hey Alexa." """
+    greetings = ("Hello", "Hey")
+    return " ".join(f"{greetings[i % 2]} {name.title()}." for i, name in enumerate(names))
+
+
 def with_vocabulary(prompt: str, vocabulary: str) -> str:
     """Add your own words (names, places, apps) to Whisper's hint.
 
@@ -52,7 +58,11 @@ class Transcriber:
     """
 
     def __init__(
-        self, model_size: str = "base.en", prompt: str | None = None, beam_size: int = 1
+        self,
+        model_size: str = "base.en",
+        prompt: str | None = None,
+        beam_size: int = 1,
+        vad_filter: bool = True,
     ) -> None:
         quiet_model_downloads()
         from faster_whisper import WhisperModel
@@ -61,12 +71,13 @@ class Transcriber:
         self._model: Any = WhisperModel(model_size, device="cpu", compute_type="int8")
         self.prompt = prompt
         self.beam_size = beam_size
+        self.vad_filter = vad_filter
 
     def __call__(self, audio: Audio) -> str:
         segments, _info = self._model.transcribe(
             audio,
             beam_size=self.beam_size,
-            vad_filter=True,
+            vad_filter=self.vad_filter,
             initial_prompt=self.prompt,
             # Don't let one misheard sentence steer the next one.
             condition_on_previous_text=False,
