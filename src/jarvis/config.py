@@ -10,6 +10,7 @@ without editing Python, a rule real companies follow ("12-factor apps").
 """
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import HttpUrl
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,6 +25,12 @@ class Settings(BaseSettings):
     model: str = "qwen2.5:7b"
     log_level: str = "INFO"
     request_timeout_s: float = 120.0
+    data_dir: Path = Path("data")  # where the memory database lives (git-ignored)
+    history_limit: int = 20  # how many past messages are sent to the model each turn
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "jarvis.db"
 
 
 @lru_cache
