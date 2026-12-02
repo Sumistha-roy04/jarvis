@@ -7,6 +7,7 @@ uv run jarvis chat     # chat with Jarvis (remembers across sessions)
 import argparse
 import logging
 import sys
+import time
 
 from jarvis import __version__
 from jarvis.config import get_settings
@@ -83,12 +84,14 @@ def chat(agent: Agent, memory: MemoryStore, tool_names: list[str] | None = None)
         if user_text.startswith("/"):
             print(handle_command(user_text, memory, tool_names))
             continue
+        started = time.perf_counter()
         try:
             reply = agent.reply(user_text)
         except OllamaError as exc:
             print(f"[error] {exc}")
             continue
         print(f"jarvis > {reply}")
+        print(f"         ({time.perf_counter() - started:.1f}s)")
 
 
 def run_voice(agent: Agent, whisper_model: str, speech_rate: int) -> int:

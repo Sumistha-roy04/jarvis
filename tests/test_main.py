@@ -76,4 +76,5 @@ def test_chat_loop(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixtur
     out = capsys.readouterr().out
     assert "[error]" in out
     assert "jarvis > Hello, I am Jarvis." in out
+    assert "s)" in out  # reply time is shown
     assert [f.content for f in memory.list_facts()] == ["I like cricket"]
