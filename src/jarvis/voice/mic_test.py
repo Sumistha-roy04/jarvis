@@ -18,15 +18,15 @@ from collections.abc import Callable
 
 from jarvis.voice.recorder import Audio, IsSpeech, rms
 
-BAR_WIDTH = 30
+BAR_WIDTH = 20  # short enough for one line in a narrow window
 
 
 def meter_line(loudness: float, voice: float, speaking: bool) -> str:
-    """One line of the live meter, e.g. 'loudness ######---- 0.031  voice 0.92 TALKING'."""
+    """One line of the live meter, e.g. '######---- 0.031 voice 0.92 TALKING'."""
     filled = min(BAR_WIDTH, round(loudness / 0.1 * BAR_WIDTH))  # 0.1 fills the bar
     bar = "#" * filled + "-" * (BAR_WIDTH - filled)
     state = "TALKING" if speaking else "quiet  "
-    return f"loudness {bar} {loudness:.3f}  voice {voice:.2f} {state}"
+    return f"{bar} {loudness:.3f} voice {voice:.2f} {state}"
 
 
 def metered(is_speech: IsSpeech, probability: Callable[[], float]) -> IsSpeech:
