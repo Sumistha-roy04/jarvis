@@ -22,7 +22,8 @@ log = logging.getLogger(__name__)
 BASE_PROMPT = (
     "You are Jarvis, a helpful, concise personal assistant running locally on the "
     "user's laptop. Answer clearly and briefly. Use the available tools when they help, "
-    "for example for the time, weather or any arithmetic, instead of guessing."
+    "for example for the time, weather, arithmetic, facts or recent news, instead of "
+    "guessing. When you use web results, mention where the information came from."
 )
 
 # Safety net: stop if the model keeps calling tools without ever answering.
