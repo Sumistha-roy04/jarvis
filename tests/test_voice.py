@@ -333,3 +333,30 @@ def test_ctrl_c_while_waiting_quits() -> None:
 
     source = wake_word(interrupted, lambda _a: "", interrupted, lambda _a: "")
     assert source(lambda _text: None) is None
+
+
+def test_voice_loop_reports_its_states_for_the_orb() -> None:
+    agent = Agent(FakeModel(), MemoryStore(":memory:"))
+    states: list[str] = []
+    requests = iter([Heard("Hello there."), None])
+
+    code = voice_chat(
+        agent, lambda _say: next(requests), speak=lambda _text: None, on_state=states.append
+    )
+
+    assert code == 0
+    assert states == ["thinking", "speaking", "idle"]
+
+
+def test_wake_word_shows_listening_then_thinking() -> None:
+    states: list[str] = []
+    audio = np.zeros(1, dtype=np.float32)
+    source = wake_word(
+        listen_quietly=lambda: audio,
+        quick_transcribe=lambda _a: "Jarvis",
+        listen=lambda: audio,
+        transcribe=lambda _a: "What's the time?",
+        on_state=states.append,
+    )
+    source(lambda _text: None)
+    assert states == ["listening", "thinking"]

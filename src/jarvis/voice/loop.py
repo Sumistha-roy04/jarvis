@@ -17,13 +17,22 @@ from jarvis.core.agent import Agent
 from jarvis.core.llm import OllamaError, describe_stats
 from jarvis.voice.background import BackgroundSpeaker
 from jarvis.voice.sentences import SentenceSplitter
-from jarvis.voice.wake import RequestSource
+from jarvis.voice.wake import OnState, RequestSource
 
 STOP_WORDS = {"exit", "quit", "stop", "goodbye", "bye"}
 
 
-def voice_chat(agent: Agent, next_request: RequestSource, speak: Callable[[str], None]) -> int:
-    """Get a request (push-to-talk or wake word), answer it out loud, repeat."""
+def voice_chat(
+    agent: Agent,
+    next_request: RequestSource,
+    speak: Callable[[str], None],
+    on_state: OnState | None = None,
+) -> int:
+    """Get a request (push-to-talk or wake word), answer it out loud, repeat.
+
+    `on_state` hears what Jarvis is doing, for the on-screen orb.
+    """
+    show = on_state or (lambda _state: None)
     speaker = BackgroundSpeaker(speak)
 
     def say_now(text: str) -> None:
@@ -37,19 +46,26 @@ def voice_chat(agent: Agent, next_request: RequestSource, speak: Callable[[str],
             return 0
         text = heard.text
         if not text:
+            show("idle")
             continue  # the request source already said what went wrong
         print(f"you > {text}")
         if text.lower().strip(" .!?") in STOP_WORDS:
+            show("speaking")
             say_now("Goodbye.")
+            show("idle")
             return 0
         heard_in = heard.stt_seconds
 
+        show("thinking")
         try:
-            answer, first_words_after, total = answer_out_loud(agent, text, speaker)
+            answer, first_words_after, total = answer_out_loud(
+                agent, text, speaker, on_first_words=lambda: show("speaking")
+            )
         except OllamaError as exc:
             speaker.wait()
             print(f"[error] {exc}")
             say_now("Sorry, I can't reach my brain right now.")
+            show("idle")
             continue
 
         for used in agent.last_tool_calls:
@@ -63,10 +79,14 @@ def voice_chat(agent: Agent, next_request: RequestSource, speak: Callable[[str],
             print(f"         ({details})")
         # Don't listen again while Jarvis is still talking, or it would hear itself.
         speaker.wait()
+        show("idle")
 
 
 def answer_out_loud(
-    agent: Agent, text: str, speaker: BackgroundSpeaker
+    agent: Agent,
+    text: str,
+    speaker: BackgroundSpeaker,
+    on_first_words: Callable[[], None] = lambda: None,
 ) -> tuple[str, float, float]:
     """Stream the answer into the speaker sentence by sentence.
 
@@ -79,6 +99,7 @@ def answer_out_loud(
     def on_sentence(sentence: str) -> None:
         if not first_words_at:
             first_words_at.append(time.perf_counter() - started)
+            on_first_words()
         speaker.say(sentence)
 
     splitter = SentenceSplitter(on_sentence)
