@@ -1,5 +1,7 @@
 """Voice tests: pure logic and fakes only, so they run without a microphone."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -440,3 +442,39 @@ def test_push_to_talk_flushes_before_listening() -> None:
     )
     source(lambda _text: None)
     assert events == ["flush", "listen"]
+
+
+# ----- tuning to the room and the user -----
+
+
+def test_quiet_room_gets_a_low_threshold_noisy_room_a_higher_one() -> None:
+    from jarvis.voice.recorder import MAX_THRESHOLD, MIN_THRESHOLD, threshold_for
+
+    assert threshold_for([0.001] * 10) == MIN_THRESHOLD  # silent room: floor
+    assert threshold_for([0.01] * 10) == pytest.approx(0.03)  # 3x the fan noise
+    assert threshold_for([0.5] * 10) == MAX_THRESHOLD  # very loud: ceiling
+    # One loud click among quiet chunks doesn't raise the threshold.
+    assert threshold_for([0.004] * 19 + [0.5]) == pytest.approx(0.012)
+
+
+def test_vocabulary_is_added_to_the_prompt() -> None:
+    from jarvis.voice.stt import with_vocabulary
+
+    assert with_vocabulary("Hey Jarvis.", " KIIT, Sumistha ,, ") == "Hey Jarvis. KIIT, Sumistha."
+    assert with_vocabulary("Hey Jarvis.", "") == "Hey Jarvis."
+
+
+def test_heard_log_saves_each_transcription(tmp_path: Path) -> None:
+    from datetime import datetime
+
+    from jarvis.voice.heard_log import logged
+
+    log = tmp_path / "data" / "heard.log"
+    texts = iter(["Hey Jarvis", ""])
+    transcribe = logged(
+        lambda _a: next(texts), "wake", log, now=lambda: datetime(2026, 12, 2, 22, 57)
+    )
+    audio = np.zeros(1, dtype=np.float32)
+    assert transcribe(audio) == "Hey Jarvis"
+    assert transcribe(audio) == ""  # nothing heard: nothing written
+    assert log.read_text(encoding="utf-8") == "2026-12-02 22:57:00\twake\tHey Jarvis\n"
