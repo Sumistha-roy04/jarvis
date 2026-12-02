@@ -5,6 +5,7 @@ uv run jarvis chat     # chat with Jarvis (remembers across sessions)
 uv run jarvis voice    # talk: press Enter, then speak
 uv run jarvis voice --wake   # hands-free: say "Hey Jarvis, ..."
 uv run jarvis voice --wake --orb   # ...and show the glowing orb on screen
+uv run jarvis autostart on   # start hidden at every Windows login (off to undo)
 """
 
 import argparse
@@ -153,7 +154,12 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="Your local AI assistant.")
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
-    parser.add_argument("command", choices=["doctor", "chat", "voice"], help="what to run")
+    parser.add_argument(
+        "command", choices=["doctor", "chat", "voice", "autostart"], help="what to run"
+    )
+    parser.add_argument(
+        "switch", nargs="?", choices=["on", "off"], help="autostart: on or off (default: on)"
+    )
     parser.add_argument(
         "--wake", action="store_true", help="voice mode: wait for 'Hey Jarvis' instead of Enter"
     )
@@ -161,6 +167,13 @@ def main(argv: list[str] | None = None) -> int:
         "--orb", action="store_true", help="voice mode: show a glowing orb while Jarvis is active"
     )
     args = parser.parse_args(argv)
+
+    if args.command == "autostart":
+        from jarvis.startup import autostart
+
+        code, message = autostart(args.switch or "on")
+        print(message)
+        return code
 
     settings = get_settings()
     logging.basicConfig(
