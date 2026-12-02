@@ -114,8 +114,8 @@ def start_warm_up(agent: Agent) -> threading.Thread:
 def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = False) -> int:
     """Load the voice parts (slow the first time: Whisper downloads its models)."""
     from jarvis.voice.loop import voice_chat
-    from jarvis.voice.recorder import Audio, SilenceDetector, record
-    from jarvis.voice.stt import Transcriber
+    from jarvis.voice.recorder import Audio, Microphone, SilenceDetector
+    from jarvis.voice.stt import REQUEST_PROMPT, WAKE_PROMPT, Transcriber
     from jarvis.voice.tts import Speaker
     from jarvis.voice.wake import push_to_talk, wake_word
 
@@ -128,30 +128,48 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
     # The model warms up while Whisper loads: two slow steps at the same time.
     start_warm_up(agent)
     print(f"Loading speech model '{settings.whisper_model}' (first run downloads it)...")
-    transcribe = Transcriber(settings.whisper_model)
+    # Requests: hint the words Jarvis expects, and read carefully (beam 5).
+    transcribe = Transcriber(settings.whisper_model, prompt=REQUEST_PROMPT, beam_size=5)
+    mic = Microphone()  # stays on, so nothing you say is lost between recordings
 
     def listen() -> Audio | None:
-        return record(SilenceDetector(silence_seconds=settings.silence_seconds))
+        return mic.record(SilenceDetector(silence_seconds=settings.silence_seconds))
 
     if wake:
         print(f"Loading wake-word model '{settings.wake_whisper_model}'...")
-        quick = Transcriber(settings.wake_whisper_model)
+        quick = Transcriber(settings.wake_whisper_model, prompt=WAKE_PROMPT)
         # While waiting for the name: keep each recording short, and never give up.
         source = wake_word(
-            listen_quietly=lambda: record(
-                SilenceDetector(silence_seconds=1.0, max_seconds=8.0, wait_seconds=30.0)
+            listen_quietly=lambda: mic.record(
+                SilenceDetector(silence_seconds=0.8, max_seconds=8.0, wait_seconds=30.0)
             ),
             quick_transcribe=quick,
             listen=listen,
             transcribe=transcribe,
             on_state=on_state or (lambda _state: None),
+            flush=mic.flush,
         )
     else:
-        source = push_to_talk(listen, transcribe, on_state=on_state or (lambda _state: None))
+        source = push_to_talk(
+            listen, transcribe, on_state=on_state or (lambda _state: None), flush=mic.flush
+        )
     return voice_chat(agent, source, speak=Speaker(settings.speech_rate), on_state=on_state)
 
 
+def readable_output() -> None:
+    """Make printing safe and immediate, also when it goes to a log file.
+
+    When Jarvis runs hidden (autostart), its output is redirected to a file. Python
+    then (1) buffers output, so the log stays empty for a long time, and (2) on
+    Windows writes in an old encoding that crashes on characters like "₹" or Hindi.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+
+
 def main(argv: list[str] | None = None) -> int:
+    readable_output()
     parser = argparse.ArgumentParser(prog="jarvis", description="Your local AI assistant.")
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
     parser.add_argument(
