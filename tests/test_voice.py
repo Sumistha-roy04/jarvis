@@ -554,3 +554,63 @@ def test_real_neural_detector_ignores_background_hiss() -> None:
     assert detect is not None
     hiss = np.random.default_rng(0).normal(0, 0.02, 1536).astype(np.float32)
     assert not any(detect(hiss) for _ in range(10))
+
+
+# ----- choosing the wake word -----
+
+
+def test_any_configured_name_wakes_jarvis() -> None:
+    names = ("jarvis", "alexa")
+    assert find_wake_word("Hello Alexa, open YouTube", names) == "open YouTube"
+    assert find_wake_word("hello jarvis", names) == ""
+    assert find_wake_word("Hello Alexis", ("jarvis",)) is None  # not a configured name
+    assert find_wake_word("hello there", names) is None
+
+
+def test_wake_prompt_lists_every_name() -> None:
+    from jarvis.voice.stt import wake_prompt
+
+    assert wake_prompt(("jarvis",)) == "Hello Jarvis."
+    assert wake_prompt(("jarvis", "alexa")) == "Hello Jarvis. Hey Alexa."
+
+
+def test_wake_names_come_from_settings() -> None:
+    from jarvis.config import Settings
+
+    assert Settings(wake_words=" Jarvis, ALEXA ,").wake_names == ("jarvis", "alexa")
+    assert Settings(wake_words="").wake_names == ("jarvis",)
+
+
+def test_wake_word_source_uses_the_configured_names() -> None:
+    audio = np.zeros(1, dtype=np.float32)
+    source = wake_word(
+        listen_quietly=lambda: audio,
+        quick_transcribe=lambda _a: "Hello Alexa, play music",
+        listen=lambda: audio,
+        transcribe=lambda _a: "Hello Alexa, play music.",
+        names=("alexa",),
+    )
+    heard = source(lambda _text: None)
+    assert heard is not None and heard.text == "play music."
+
+
+# ----- mic-test -----
+
+
+def test_meter_line_shows_loudness_and_voice() -> None:
+    from jarvis.voice.mic_test import BAR_WIDTH, meter_line
+
+    line = meter_line(0.05, 0.92, speaking=True)
+    assert "#" * (BAR_WIDTH // 2) + "-" * (BAR_WIDTH // 2) in line
+    assert "0.050" in line and "voice 0.92 TALKING" in line
+    assert "#" * BAR_WIDTH in meter_line(0.9, 0.1, speaking=False)  # bar never overflows
+
+
+def test_metered_judge_keeps_the_answer_and_draws_the_meter(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from jarvis.voice.mic_test import metered
+
+    judge = metered(lambda _c: True, lambda: 0.75)
+    assert judge(np.full(10, 0.02, dtype=np.float32)) is True
+    assert "voice 0.75 TALKING" in capsys.readouterr().out
