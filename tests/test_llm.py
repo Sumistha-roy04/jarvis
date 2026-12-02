@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from jarvis.config import Settings
-from jarvis.core.llm import OllamaClient, OllamaError, ToolCall
+from jarvis.core.llm import ChatStats, OllamaClient, OllamaError, ToolCall, describe_stats
 
 
 def make_client(handler: httpx.MockTransport) -> OllamaClient:
@@ -86,3 +86,35 @@ def test_chat_raises_clear_error_on_server_failure() -> None:
 
     with pytest.raises(OllamaError):
         make_client(httpx.MockTransport(handler)).chat([{"role": "user", "content": "Hi"}])
+
+
+def test_chat_reports_where_the_time_went() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "message": {"role": "assistant", "content": "Hi"},
+                "load_duration": 2_000_000_000,
+                "prompt_eval_count": 900,
+                "prompt_eval_duration": 6_500_000_000,
+                "eval_count": 30,
+                "eval_duration": 1_500_000_000,
+            },
+        )
+
+    stats = make_client(httpx.MockTransport(handler)).chat([]).stats
+
+    assert stats == ChatStats(load_s=2.0, read_tokens=900, read_s=6.5, wrote_tokens=30, wrote_s=1.5)
+
+
+def test_describe_stats_adds_up_all_model_calls() -> None:
+    calls = [
+        ChatStats(read_tokens=900, read_s=6.0, wrote_tokens=20, wrote_s=1.0),
+        ChatStats(read_tokens=100, read_s=1.5, wrote_tokens=15, wrote_s=0.5),
+    ]
+
+    assert describe_stats(calls) == (
+        "model: 2 calls, read 1000 tokens (7.5s), wrote 35 tokens (1.5s)"
+    )
+    assert describe_stats([]) == ""
+    assert "loading 3.0s" in describe_stats([ChatStats(load_s=3.0)])
