@@ -11,6 +11,13 @@ from jarvis.voice.loop import voice_chat
 from jarvis.voice.recorder import Audio, SilenceDetector, rms
 from jarvis.voice.sentences import SentenceSplitter
 from jarvis.voice.tts import clean_for_speech
+from jarvis.voice.wake import (
+    Heard,
+    RequestSource,
+    find_wake_word,
+    push_to_talk,
+    wake_word,
+)
 
 # ----- loudness and silence detection -----
 
@@ -97,13 +104,10 @@ def run_loop(
         return audio if next(heard_iter) is not None else None
 
     texts = iter(t for t in heard if t is not None)
-    code = voice_chat(
-        agent,
-        listen=listen,
-        transcribe=lambda _audio: next(texts),
-        speak=spoken.append,
-        wait_for_turn=lambda: next(turns_iter),
+    source = push_to_talk(
+        listen, transcribe=lambda _audio: next(texts), wait_for_turn=lambda: next(turns_iter)
     )
+    code = voice_chat(agent, source, speak=spoken.append)
     return spoken, code
 
 
@@ -251,3 +255,81 @@ def test_background_speaker_keeps_order_and_survives_errors() -> None:
         speaker.say(text)
     speaker.wait()
     assert spoken == ["one", "two", "three"]
+
+
+# ----- wake word -----
+
+
+@pytest.mark.parametrize(
+    ("said", "expected"),
+    [
+        ("Hey Jarvis, play lo-fi music.", "play lo-fi music."),
+        ("Jarvis", ""),
+        ("OK jervis what's the weather?", "what's the weather?"),
+        ("hey JARVIS!", ""),
+        ("I watched a movie about travel", None),
+        ("The Jarvisville bus is late", None),
+    ],
+)
+def test_find_wake_word(said: str, expected: str | None) -> None:
+    assert find_wake_word(said) == expected
+
+
+def wake_source(
+    quick: list[str | None], accurate: dict[int, str]
+) -> tuple[RequestSource, list[int]]:
+    """Fake wake-word source. Each quiet recording is numbered; None means silence."""
+    recordings = iter(quick)
+    used: list[int] = []
+    counter = iter(range(100))
+    quick_texts: dict[int, str] = {}
+
+    def listen_quietly() -> Audio | None:
+        said = next(recordings)
+        if said is None:
+            return None
+        number = next(counter)
+        quick_texts[number] = said
+        return np.full(1, number, dtype=np.float32)
+
+    def quick_transcribe(audio: Audio) -> str:
+        return quick_texts[int(audio[0])]
+
+    def transcribe(audio: Audio) -> str:
+        used.append(int(audio[0]))
+        return accurate[int(audio[0])]
+
+    def listen() -> Audio | None:
+        return np.full(1, 99, dtype=np.float32)
+
+    return wake_word(listen_quietly, quick_transcribe, listen, transcribe), used
+
+
+def test_wake_word_with_request_in_one_breath() -> None:
+    source, used = wake_source(
+        quick=[None, "so what's for dinner", "hey jarvis play music"],
+        accurate={1: "Hey Jarvis, play Arijit Singh songs."},
+    )
+    said: list[str] = []
+    heard = source(said.append)
+    assert heard is not None
+    assert heard == Heard("play Arijit Singh songs.", heard.stt_seconds)
+    assert used == [1]  # only the wake-word recording was re-read by the accurate model
+    assert said == []  # no "Yes?" needed
+
+
+def test_wake_word_alone_answers_yes_and_listens() -> None:
+    source, used = wake_source(quick=["Jarvis."], accurate={99: "What's the weather?"})
+    said: list[str] = []
+    heard = source(said.append)
+    assert said == ["Yes?"]
+    assert heard is not None and heard.text == "What's the weather?"
+    assert used == [99]
+
+
+def test_ctrl_c_while_waiting_quits() -> None:
+    def interrupted() -> Audio | None:
+        raise KeyboardInterrupt
+
+    source = wake_word(interrupted, lambda _a: "", interrupted, lambda _a: "")
+    assert source(lambda _text: None) is None
