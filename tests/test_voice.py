@@ -554,3 +554,41 @@ def test_real_neural_detector_ignores_background_hiss() -> None:
     assert detect is not None
     hiss = np.random.default_rng(0).normal(0, 0.02, 1536).astype(np.float32)
     assert not any(detect(hiss) for _ in range(10))
+
+
+# ----- choosing the wake word -----
+
+
+def test_any_configured_name_wakes_jarvis() -> None:
+    names = ("jarvis", "alexa")
+    assert find_wake_word("Hello Alexa, open YouTube", names) == "open YouTube"
+    assert find_wake_word("hello jarvis", names) == ""
+    assert find_wake_word("Hello Alexis", ("jarvis",)) is None  # not a configured name
+    assert find_wake_word("hello there", names) is None
+
+
+def test_wake_prompt_lists_every_name() -> None:
+    from jarvis.voice.stt import wake_prompt
+
+    assert wake_prompt(("jarvis",)) == "Hello Jarvis."
+    assert wake_prompt(("jarvis", "alexa")) == "Hello Jarvis. Hey Alexa."
+
+
+def test_wake_names_come_from_settings() -> None:
+    from jarvis.config import Settings
+
+    assert Settings(wake_words=" Jarvis, ALEXA ,").wake_names == ("jarvis", "alexa")
+    assert Settings(wake_words="").wake_names == ("jarvis",)
+
+
+def test_wake_word_source_uses_the_configured_names() -> None:
+    audio = np.zeros(1, dtype=np.float32)
+    source = wake_word(
+        listen_quietly=lambda: audio,
+        quick_transcribe=lambda _a: "Hello Alexa, play music",
+        listen=lambda: audio,
+        transcribe=lambda _a: "Hello Alexa, play music.",
+        names=("alexa",),
+    )
+    heard = source(lambda _text: None)
+    assert heard is not None and heard.text == "play music."

@@ -116,7 +116,7 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
     from jarvis.voice.heard_log import logged
     from jarvis.voice.loop import voice_chat
     from jarvis.voice.recorder import Audio, Microphone, SilenceDetector
-    from jarvis.voice.stt import REQUEST_PROMPT, WAKE_PROMPT, Transcriber, with_vocabulary
+    from jarvis.voice.stt import REQUEST_PROMPT, Transcriber, wake_prompt, with_vocabulary
     from jarvis.voice.tts import Speaker
     from jarvis.voice.wake import push_to_talk, wake_word
 
@@ -157,7 +157,15 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
     if wake:
         print(f"Loading wake-word model '{settings.wake_whisper_model}'...")
         quick = logged(
-            Transcriber(settings.wake_whisper_model, prompt=WAKE_PROMPT), "wake", heard_log
+            Transcriber(
+                settings.wake_whisper_model,
+                prompt=wake_prompt(settings.wake_names),
+                # Our own voice detector already cut the audio; Whisper's second
+                # filter could throw away a short "Jarvis" said on its own.
+                vad_filter=False,
+            ),
+            "wake",
+            heard_log,
         )
         # While waiting for the name: keep each recording short, and never give up.
         source = wake_word(
@@ -171,6 +179,7 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
             transcribe=transcribe,
             on_state=on_state or (lambda _state: None),
             flush=mic.flush,
+            names=settings.wake_names,
         )
     else:
         source = push_to_talk(
