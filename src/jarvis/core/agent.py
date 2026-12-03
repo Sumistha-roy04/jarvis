@@ -15,6 +15,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
 
+from jarvis.core.commands import match_command
 from jarvis.core.llm import ChatResponse, ChatStats, Message, TextCallback
 from jarvis.memory.store import MemoryStore
 from jarvis.tools.base import ToolRegistry
@@ -110,15 +111,41 @@ class Agent:
         except Exception:  # noqa: BLE001 - never let a warm-up crash Jarvis
             log.warning("Warm-up failed; the first answer may be slower.", exc_info=True)
 
+    def quick_reply(self, user_text: str) -> str | None:
+        """The fast lane: run an everyday command without the model (see commands.py).
+
+        Returns the answer, or None when the model is needed.
+        """
+        command = match_command(user_text)
+        if command is None or command.tool not in self._tools.names():
+            return None
+        result = self._tools.call(command.tool, command.arguments)
+        if result.startswith("Error"):
+            return None  # let the model try (and explain) instead
+        self.last_tool_calls.append(
+            describe_tool_call(command.tool, command.arguments, result) + "  [fast lane]"
+        )
+        answer = result.strip()  # tool results already read like an answer
+        self._memory.add_message("user", user_text)
+        self._memory.add_message("assistant", answer)
+        return answer
+
     def reply(self, user_text: str, on_text: TextCallback | None = None) -> str:
         """Answer one message, running tools as needed. Memory is saved only on success.
 
         Pass `on_text` to receive the answer piece by piece while it is being written.
         """
-        messages = self.build_messages(user_text)
-        schemas = self._tools.schemas() or None
         self.last_stats = []
         self.last_tool_calls = []
+
+        quick = self.quick_reply(user_text)
+        if quick is not None:
+            if on_text:
+                on_text(quick)
+            return quick
+
+        messages = self.build_messages(user_text)
+        schemas = self._tools.schemas() or None
 
         for _ in range(MAX_TOOL_ROUNDS):
             response = self._model.chat(messages, tools=schemas, on_text=on_text)

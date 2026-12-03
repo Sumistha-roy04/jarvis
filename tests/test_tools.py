@@ -149,7 +149,7 @@ def test_web_search_formats_results() -> None:
 
 def test_web_search_no_results() -> None:
     tool = make_search_tool(search=lambda query, n: [])
-    assert tool.run(query="zzzz") == "No web results for 'zzzz'."
+    assert tool.run(query="zzzz").startswith("No web results for 'zzzz'.")
 
 
 # ----- wikipedia (fake Wikipedia server) -----

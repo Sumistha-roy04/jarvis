@@ -187,3 +187,49 @@ def test_describe_tool_call_keeps_results_short_and_on_one_line() -> None:
     assert line.startswith("wikipedia(topic='Tagore') -> Rabindranath x")
     assert line.endswith("...")
     assert "\n" not in line
+
+
+# ----- fast lane -----
+
+
+def website_tool(opened: list[str], result: str = "Opened {url} in the browser.") -> Tool:
+    def open_website(url: str) -> str:
+        opened.append(url)
+        return result.format(url=url)
+
+    return Tool("open_website", "Open a website.", {"type": "object"}, open_website)
+
+
+def test_everyday_command_skips_the_model() -> None:
+    model = FakeModel()
+    memory = MemoryStore(":memory:")
+    opened: list[str] = []
+    agent = Agent(model, memory, tools=ToolRegistry([website_tool(opened)]))
+    spoken: list[str] = []
+
+    answer = agent.reply("Open YouTube on my laptop.", on_text=spoken.append)
+
+    assert answer == "Opened https://www.youtube.com in the browser."
+    assert opened == ["https://www.youtube.com"]
+    assert model.received == []  # the model was never asked
+    assert spoken == [answer]  # still spoken out loud
+    assert agent.last_stats == []
+    assert agent.last_tool_calls[0].endswith("[fast lane]")
+    assert [m["role"] for m in memory.recent_messages(10)] == ["user", "assistant"]
+
+
+def test_fast_lane_falls_back_to_the_model_when_the_tool_fails() -> None:
+    model = FakeModel(text("I couldn't open it."))
+    opened: list[str] = []
+    tool = website_tool(opened, result="Error: no browser")
+    agent = Agent(model, MemoryStore(":memory:"), tools=ToolRegistry([tool]))
+
+    assert agent.reply("open youtube") == "I couldn't open it."
+    assert len(model.received) == 1
+
+
+def test_fast_lane_needs_the_tool_to_exist() -> None:
+    model = FakeModel(text("ok"))
+    agent = Agent(model, MemoryStore(":memory:"))  # no tools at all
+    agent.reply("open youtube")
+    assert len(model.received) == 1

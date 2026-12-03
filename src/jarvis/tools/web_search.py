@@ -23,9 +23,20 @@ def make_search_tool(search: SearchFn = _duckduckgo, max_results: int = 5) -> To
     """`search` is injectable so tests never hit the internet."""
 
     def web_search(query: str) -> str:
-        results = search(query, max_results)
+        try:
+            results = search(query, max_results)
+        except Exception as error:  # noqa: BLE001 - ddgs raises its own errors for "nothing found"
+            results = []
+            if "no results" not in str(error).lower():
+                return (
+                    f"The web search failed ({error}). Try wikipedia, or answer from "
+                    "what you know and say it may be out of date."
+                )
         if not results:
-            return f"No web results for '{query}'."
+            return (
+                f"No web results for '{query}'. Try a shorter query with fewer words, "
+                "or the wikipedia tool."
+            )
         lines = [
             f"{i}. {r.get('title', '')}\n   {r.get('body', '')}\n   Source: {r.get('href', '')}"
             for i, r in enumerate(results, start=1)
