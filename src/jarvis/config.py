@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     # Loudness that counts as speech. Empty = measure the room at start (recommended).
     mic_threshold: float | None = None
 
+    call_app: str = "whatsapp"  # how "call Mom" calls: "whatsapp" or "phone" (Phone Link)
+
+    @property
+    def contacts_path(self) -> Path:
+        return self.data_dir / "contacts.json"
+
     @property
     def wake_names(self) -> tuple[str, ...]:
         names = tuple(n.strip().lower() for n in self.wake_words.split(",") if n.strip())

@@ -232,6 +232,36 @@ def run_mic_test(settings: Settings) -> int:
         return 0
 
 
+def manage_contacts(settings: Settings, extra: list[str]) -> int:
+    """`jarvis contact add Mom +91...`, `jarvis contact remove Mom`, `jarvis contact list`."""
+    from jarvis.tools.contacts import ContactBook
+
+    book = ContactBook(settings.contacts_path)
+    action = extra[0] if extra else "list"
+    if action == "add" and len(extra) >= 3:
+        name, number = " ".join(extra[1:-1]), extra[-1]
+        try:
+            saved = book.add(name, number)
+        except ValueError as error:
+            print(f"Not saved: {error}.")
+            return 1
+        print(f"Saved {saved.title()}. Say 'Hello Jarvis, call {saved.title()}'.")
+        return 0
+    if action == "remove" and len(extra) >= 2:
+        name = " ".join(extra[1:])
+        print(f"Removed {name}." if book.remove(name) else f"No contact named {name}.")
+        return 0
+    if action == "list":
+        contacts = book.all()
+        if not contacts:
+            print("No contacts yet. Add one: uv run jarvis contact add Mom +919876543210")
+        for name, number in contacts.items():
+            print(f"  {name.title():20} {number}")
+        return 0
+    print("Usage: jarvis contact add NAME NUMBER | remove NAME | list")
+    return 2
+
+
 def readable_output() -> None:
     """Make printing safe and immediate, also when it goes to a log file.
 
@@ -249,10 +279,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jarvis", description="Your local AI assistant.")
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
     parser.add_argument(
-        "command", choices=["doctor", "chat", "voice", "autostart", "mic-test"], help="what to run"
+        "command",
+        choices=["doctor", "chat", "voice", "autostart", "mic-test", "contact"],
+        help="what to run",
     )
     parser.add_argument(
-        "switch", nargs="?", choices=["on", "off"], help="autostart: on or off (default: on)"
+        "extra",
+        nargs="*",
+        help="autostart: on/off. contact: add NAME NUMBER, remove NAME, or list",
     )
     parser.add_argument(
         "--wake", action="store_true", help="voice mode: wait for 'Hey Jarvis' instead of Enter"
@@ -265,11 +299,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "autostart":
         from jarvis.startup import autostart
 
-        code, message = autostart(args.switch or "on")
+        switch = args.extra[0] if args.extra else "on"
+        if switch not in {"on", "off"}:
+            parser.error("autostart takes 'on' or 'off'")
+        code, message = autostart(switch)
         print(message)
         return code
 
     settings = get_settings()
+    if args.command == "contact":
+        return manage_contacts(settings, args.extra)
     if args.command == "mic-test":
         return run_mic_test(settings)
     logging.basicConfig(
@@ -281,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
 
     memory = MemoryStore(settings.db_path)
     try:
-        tools = default_tools(memory)
+        tools = default_tools(memory, settings.contacts_path, settings.call_app)
         agent = Agent(client, memory, tools=tools, history_limit=settings.history_limit)
         if args.command == "voice":
             return run_voice(agent, settings, wake=args.wake, orb=args.orb)

@@ -1,8 +1,10 @@
+from pathlib import Path
+
 import pytest
 
 from jarvis.core.agent import Agent
 from jarvis.core.llm import ChatResponse, HealthReport, Message, OllamaError, TextCallback
-from jarvis.main import chat, doctor, handle_command
+from jarvis.main import chat, doctor, handle_command, main
 from jarvis.memory.store import MemoryStore
 
 
@@ -83,3 +85,22 @@ def test_chat_loop(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixtur
     assert "jarvis > Hello, I am Jarvis." in out
     assert "s)" in out  # reply time is shown
     assert [f.content for f in memory.list_facts()] == ["I like cricket"]
+
+
+def test_contact_command_adds_lists_and_removes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from jarvis.config import get_settings
+
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    try:
+        assert main(["contact", "add", "Mom", "+919876543210"]) == 0
+        assert main(["contact", "list"]) == 0
+        assert main(["contact", "add", "Bad", "hello"]) == 1
+        assert main(["contact", "remove", "Mom"]) == 0
+    finally:
+        get_settings.cache_clear()
+    out = capsys.readouterr().out
+    assert "Saved Mom" in out and "+919876543210" in out
+    assert "Not saved" in out and "Removed Mom" in out
