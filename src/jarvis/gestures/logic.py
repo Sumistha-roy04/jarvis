@@ -11,7 +11,7 @@ moving your hand to your right moves it right on screen too.
 The rules:
 
 - Wave (open palm, hand moving left-right-left)   -> "wake"
-- Pinch (thumb + index together), move up / down   -> "volume_up" / "volume_down"
+- Thumb up / thumb down, held                      -> "volume_up" / "volume_down" (repeats)
 - Swipe with one finger pointing up, right / left  -> "next_track" / "previous_track"
 - Fist held still for a moment                     -> "play_pause"
 """
@@ -23,7 +23,8 @@ from dataclasses import dataclass
 OPEN_PALM = "Open_Palm"
 FIST = "Closed_Fist"
 POINTING = "Pointing_Up"
-NO_SHAPE = "None"  # a hand is visible but MediaPipe can't name its shape
+THUMB_UP = "Thumb_Up"
+THUMB_DOWN = "Thumb_Down"
 
 WAVE_WINDOW = 1.5  # seconds of movement we look at for a wave
 WAVE_TURNS = 3  # left-right direction changes that make a wave
@@ -31,10 +32,10 @@ WAVE_MIN_STEP = 0.04  # ignore wobbles smaller than 4% of the picture
 SWIPE_DISTANCE = 0.2  # a swipe crosses at least a fifth of the picture...
 SWIPE_TIME = 0.7  # ...within 0.7 seconds
 SWIPE_WOBBLE = 0.04  # small backwards jitter allowed during a swipe
-PINCHED = 0.45  # thumb-index gap (relative to hand size) below this starts a pinch
-UNPINCHED = 0.6  # ...and it only ends once the gap opens past this (no flicker)
-VOLUME_STEP = 0.04  # move a pinched hand this far up or down for one volume step
+THUMB_HOLD = 0.3  # hold a thumb up/down this long for the first volume step...
+THUMB_REPEAT = 0.6  # ...then one more step this often while you keep holding it
 FIST_HOLD = 1.0  # seconds to hold a fist
+HAND_LOST = 0.5  # a fast hand blurs and vanishes for a frame or two; wait this long to forget it
 COOLDOWN = 1.5  # after wake / swipe / fist, ignore new ones for a moment
 
 
@@ -45,7 +46,6 @@ class Hand:
     gesture: str  # e.g. "Open_Palm", "Closed_Fist", "Pointing_Up", "None"
     x: float  # palm centre, 0 = left, 1 = right
     y: float  # palm centre, 0 = top, 1 = bottom
-    pinch: float  # thumb-tip to index-tip distance, divided by the hand's size
 
 
 class GestureInterpreter:
@@ -54,19 +54,22 @@ class GestureInterpreter:
     def __init__(self) -> None:
         self._path: deque[tuple[float, float, str]] = deque()  # (time, x, gesture)
         self._quiet_until = 0.0
-        self._pinch_anchor: float | None = None
+        self._thumb: tuple[str, float] | None = None  # (which thumb, when the next step is due)
         self._fist_since: float | None = None
+        self._last_seen = 0.0
 
     def feed(self, hand: Hand | None, now: float) -> str | None:
-        if hand is None:  # no hand in view: forget everything in progress
-            self._path.clear()
-            self._pinch_anchor = None
+        if hand is None:  # no hand in view
+            self._thumb = None
             self._fist_since = None
+            if now - self._last_seen > HAND_LOST:  # really gone, not just a blurry frame
+                self._path.clear()
             return None
+        self._last_seen = now
 
-        volume = self._pinch_volume(hand)
-        if volume or self._pinch_anchor is not None:
-            return volume  # while pinching, nothing else counts
+        if hand.gesture in (THUMB_UP, THUMB_DOWN):
+            return self._thumb_volume(hand.gesture, now)  # while thumbing, nothing else counts
+        self._thumb = None
 
         self._path.append((now, hand.x, hand.gesture))
         while self._path and now - self._path[0][0] > WAVE_WINDOW:
@@ -81,25 +84,15 @@ class GestureInterpreter:
             self._fist_since = None
         return action
 
-    def _pinch_volume(self, hand: Hand) -> str | None:
-        """While pinching, every VOLUME_STEP of vertical movement is one volume step.
-
-        Two thresholds (PINCHED to start, UNPINCHED to stop) keep a shaky pinch from
-        flickering on and off. A fist or pointing finger is never a pinch.
-        """
-        limit = PINCHED if self._pinch_anchor is None else UNPINCHED
-        if hand.pinch >= limit or hand.gesture in (FIST, POINTING):
-            self._pinch_anchor = None
+    def _thumb_volume(self, gesture: str, now: float) -> str | None:
+        """Thumb up = louder, thumb down = quieter. Keep holding to keep going."""
+        if self._thumb is None or self._thumb[0] != gesture:
+            self._thumb = (gesture, now + THUMB_HOLD)  # new thumb: wait a moment first
             return None
-        if self._pinch_anchor is None:
-            self._pinch_anchor = hand.y
-            self._path.clear()
+        if now < self._thumb[1]:
             return None
-        moved = self._pinch_anchor - hand.y  # positive = hand went up
-        if abs(moved) < VOLUME_STEP:
-            return None
-        self._pinch_anchor = hand.y
-        return "volume_up" if moved > 0 else "volume_down"
+        self._thumb = (gesture, now + THUMB_REPEAT)
+        return "volume_up" if gesture == THUMB_UP else "volume_down"
 
     def _wave(self) -> str | None:
         """Open palm, and the hand changed direction at least WAVE_TURNS times."""
@@ -118,16 +111,16 @@ class GestureInterpreter:
     def _swipe(self, now: float) -> str | None:
         """Pointing finger moved far, fast, in one direction.
 
-        A fast-moving hand is blurry, so the camera often can't name its shape
-        ("None") mid-swipe. Those frames count too, as long as at least one frame
-        clearly showed a pointing finger.
+        A fast-moving hand is blurry, so mid-swipe the camera often names its shape
+        wrongly or not at all. So: you must have shown a pointing finger at some
+        point in the last moment, and then any frame that isn't an open palm or a
+        fist counts as part of the swipe.
         """
-        recent = [
-            (x, g) for t, x, g in self._path if g in (POINTING, NO_SHAPE) and now - t <= SWIPE_TIME
-        ]
-        if len(recent) < 2 or all(g != POINTING for _, g in recent):
+        if all(g != POINTING for _, _, g in self._path):
             return None
-        xs = [x for x, _ in recent]
+        xs = [x for t, x, g in self._path if g not in (OPEN_PALM, FIST) and now - t <= SWIPE_TIME]
+        if len(xs) < 2:
+            return None
         moved = xs[-1] - xs[0]
         one_way = all((b - a) * moved >= -SWIPE_WOBBLE for a, b in zip(xs, xs[1:], strict=False))
         if abs(moved) >= SWIPE_DISTANCE and one_way:
