@@ -23,6 +23,12 @@ dependencies = [
 # Makes the `jarvis` command available after install: `uv run jarvis doctor`
 jarvis = "jarvis.main:main"
 
+[project.optional-dependencies]
+gestures = [
+    "mediapipe>=0.10.20",
+    "opencv-python>=4.9",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",
@@ -56,7 +62,7 @@ files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
 # These libraries ship without type information.
-module = ["comtypes.*", "faster_whisper.*", "pyttsx3.*", "sounddevice.*"]
+module = ["comtypes.*", "cv2.*", "faster_whisper.*", "mediapipe.*", "pyttsx3.*", "sounddevice.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
