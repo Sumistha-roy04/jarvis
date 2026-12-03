@@ -33,6 +33,14 @@ from jarvis.core.commands import Command, match_command, tidy
         ("Open WhatsApp.", Command("open_app", {"name": "whatsapp"})),
         ("Could you launch Google Chrome?", Command("open_app", {"name": "chrome"})),
         ("open the calculator app", Command("open_app", {"name": "calculator"})),
+        # calls
+        ("Call Mom.", Command("call_contact", {"name": "mom"})),
+        (
+            "Please call Priya on WhatsApp",
+            Command("call_contact", {"name": "priya", "app": "whatsapp"}),
+        ),
+        ("Phone dad on mobile", Command("call_contact", {"name": "dad", "app": "phone"})),
+        ("Give Rahul a call", Command("call_contact", {"name": "rahul"})),
         # laptop control
         ("Volume up.", Command("control_laptop", {"action": "volume_up"})),
         ("Turn the volume down please", Command("control_laptop", {"action": "volume_down"})),
