@@ -12,8 +12,9 @@ The rules:
 
 - Wave (open palm, hand moving left-right-left)   -> "wake"
 - Thumb up / thumb down, held                      -> "volume_up" / "volume_down" (repeats)
-- Swipe with one finger pointing up, right / left  -> "next_track" / "previous_track"
-- Fist held still for a moment                     -> "play_pause"
+- Peace sign (two fingers) held for a moment       -> "next_track"
+- One finger pointing up, held for a moment        -> "previous_track"
+- Fist held for a moment                           -> "play_pause"
 """
 
 from collections import deque
@@ -25,18 +26,18 @@ FIST = "Closed_Fist"
 POINTING = "Pointing_Up"
 THUMB_UP = "Thumb_Up"
 THUMB_DOWN = "Thumb_Down"
+VICTORY = "Victory"  # the peace sign
 
 WAVE_WINDOW = 1.5  # seconds of movement we look at for a wave
 WAVE_TURNS = 3  # left-right direction changes that make a wave
 WAVE_MIN_STEP = 0.04  # ignore wobbles smaller than 4% of the picture
-SWIPE_DISTANCE = 0.2  # a swipe crosses at least a fifth of the picture...
-SWIPE_TIME = 0.7  # ...within 0.7 seconds
-SWIPE_WOBBLE = 0.04  # small backwards jitter allowed during a swipe
 THUMB_HOLD = 0.3  # hold a thumb up/down this long for the first volume step...
 THUMB_REPEAT = 0.6  # ...then one more step this often while you keep holding it
-FIST_HOLD = 1.0  # seconds to hold a fist
+SIGN_HOLD = 0.6  # hold a sign this long so a hand passing through doesn't count
+# Signs you hold still, and what each one does.
+SIGNS = {FIST: "play_pause", VICTORY: "next_track", POINTING: "previous_track"}
 HAND_LOST = 0.5  # a fast hand blurs and vanishes for a frame or two; wait this long to forget it
-COOLDOWN = 1.5  # after wake / swipe / fist, ignore new ones for a moment
+COOLDOWN = 1.5  # after wake or a sign, ignore new ones for a moment
 
 
 @dataclass(frozen=True)
@@ -55,13 +56,13 @@ class GestureInterpreter:
         self._path: deque[tuple[float, float, str]] = deque()  # (time, x, gesture)
         self._quiet_until = 0.0
         self._thumb: tuple[str, float] | None = None  # (which thumb, when the next step is due)
-        self._fist_since: float | None = None
+        self._sign: tuple[str, float] | None = None  # (which sign, since when)
         self._last_seen = 0.0
 
     def feed(self, hand: Hand | None, now: float) -> str | None:
         if hand is None:  # no hand in view
             self._thumb = None
-            self._fist_since = None
+            self._sign = None
             if now - self._last_seen > HAND_LOST:  # really gone, not just a blurry frame
                 self._path.clear()
             return None
@@ -77,11 +78,11 @@ class GestureInterpreter:
 
         if now < self._quiet_until:
             return None
-        action = self._wave() or self._swipe(now) or self._fist(hand, now)
+        action = self._wave() or self._held_sign(hand.gesture, now)
         if action:
             self._quiet_until = now + COOLDOWN
             self._path.clear()
-            self._fist_since = None
+            self._sign = None
         return action
 
     def _thumb_volume(self, gesture: str, now: float) -> str | None:
@@ -108,29 +109,11 @@ class GestureInterpreter:
             direction, anchor = new_direction, x
         return "wake" if turns >= WAVE_TURNS else None
 
-    def _swipe(self, now: float) -> str | None:
-        """Pointing finger moved far, fast, in one direction.
-
-        A fast-moving hand is blurry, so mid-swipe the camera often names its shape
-        wrongly or not at all. So: you must have shown a pointing finger at some
-        point in the last moment, and then any frame that isn't an open palm or a
-        fist counts as part of the swipe.
-        """
-        if all(g != POINTING for _, _, g in self._path):
+    def _held_sign(self, gesture: str, now: float) -> str | None:
+        """A sign from SIGNS held steadily for SIGN_HOLD seconds."""
+        if gesture not in SIGNS:
+            self._sign = None
             return None
-        xs = [x for t, x, g in self._path if g not in (OPEN_PALM, FIST) and now - t <= SWIPE_TIME]
-        if len(xs) < 2:
-            return None
-        moved = xs[-1] - xs[0]
-        one_way = all((b - a) * moved >= -SWIPE_WOBBLE for a, b in zip(xs, xs[1:], strict=False))
-        if abs(moved) >= SWIPE_DISTANCE and one_way:
-            return "next_track" if moved > 0 else "previous_track"
-        return None
-
-    def _fist(self, hand: Hand, now: float) -> str | None:
-        if hand.gesture != FIST:
-            self._fist_since = None
-            return None
-        if self._fist_since is None:
-            self._fist_since = now
-        return "play_pause" if now - self._fist_since >= FIST_HOLD else None
+        if self._sign is None or self._sign[0] != gesture:
+            self._sign = (gesture, now)
+        return SIGNS[gesture] if now - self._sign[1] >= SIGN_HOLD else None
