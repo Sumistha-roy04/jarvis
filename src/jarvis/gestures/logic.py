@@ -30,8 +30,8 @@ THUMB_DOWN = "Thumb_Down"
 VICTORY = "Victory"  # the peace sign
 
 WAVE_WINDOW = 1.5  # seconds of movement we look at for a wave
-WAVE_TURNS = 3  # left-right direction changes that make a wave
-WAVE_MIN_STEP = 0.04  # ignore wobbles smaller than 4% of the picture
+WAVE_TURNS = 4  # left-right direction changes that make a wave (2 full waves)
+WAVE_MIN_STEP = 0.06  # ignore movements smaller than 6% of the picture
 THUMB_HOLD = 0.3  # hold a thumb up/down this long for the first volume step...
 THUMB_REPEAT = 0.6  # ...then one more step this often while you keep holding it
 SIGN_HOLD = 0.6  # hold a sign this long so a hand passing through doesn't count
