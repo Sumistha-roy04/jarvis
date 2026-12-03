@@ -56,7 +56,7 @@ files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
 # These libraries ship without type information.
-module = ["faster_whisper.*", "pyttsx3.*", "sounddevice.*"]
+module = ["comtypes.*", "faster_whisper.*", "pyttsx3.*", "sounddevice.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

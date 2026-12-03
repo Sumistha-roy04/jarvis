@@ -232,7 +232,7 @@ def test_windows_speaker_sends_text_on_stdin_not_in_command() -> None:
 
     assert len(calls) == 1
     command, kwargs = calls[0]
-    assert command[0] == "powershell"
+    assert command[0].endswith("powershell.exe")  # full path: no searching PATH
     assert "Sumi" not in " ".join(command)  # the reply never becomes code
     assert "$voice.Rate = 0" in command[-1]
     assert kwargs["input"] == 'Hello "Sumi"; Remove-Item C:\\ -Recurse'
@@ -244,9 +244,60 @@ def test_speaker_picks_engine_by_platform(monkeypatch: pytest.MonkeyPatch) -> No
     from jarvis.voice import tts
 
     monkeypatch.setattr(sys, "platform", "win32")
-    assert isinstance(tts.Speaker(), tts.WindowsSpeaker)
+    assert isinstance(tts.Speaker(), tts.FirstWorking)
     monkeypatch.setattr(sys, "platform", "linux")
     assert isinstance(tts.Speaker(), tts.Pyttsx3Speaker)
+
+
+class FakeVoice:
+    def __init__(self) -> None:
+        self.Rate = 0
+        self.said: list[str] = []
+
+    def Speak(self, text: str) -> None:  # noqa: N802 - SAPI's own method name
+        self.said.append(text)
+
+
+def test_sapi_speaker_makes_one_voice_per_thread_and_cleans_text() -> None:
+    import threading
+
+    from jarvis.voice.tts import SapiSpeaker
+
+    voices: list[FakeVoice] = []
+
+    def create() -> FakeVoice:
+        voices.append(FakeVoice())
+        return voices[-1]
+
+    speak = SapiSpeaker(rate=220, create_voice=create)
+    speak("**Hello** there")
+    speak("again")
+    speak("  ")  # nothing to say
+    worker = threading.Thread(target=speak, args=("from another thread",))
+    worker.start()
+    worker.join()
+
+    assert len(voices) == 2  # COM objects can't be shared between threads
+    assert voices[0].said == ["Hello there", "again"]
+    assert voices[0].Rate == 2
+    assert voices[1].said == ["from another thread"]
+
+
+def test_first_working_switches_engine_after_a_failure() -> None:
+    from jarvis.voice.tts import FirstWorking
+
+    backup: list[str] = []
+
+    def broken(_text: str) -> None:
+        raise PermissionError("Access is denied")
+
+    speak = FirstWorking(broken, backup.append)
+    speak("one")
+    speak("two")
+    assert backup == ["one", "two"]  # the broken engine isn't tried again
+
+    with pytest.raises(PermissionError):
+        FirstWorking(broken)("only engine fails")
 
 
 # ----- sentence splitting and background speech -----
