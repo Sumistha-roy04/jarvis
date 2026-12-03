@@ -225,6 +225,8 @@ def run_voice(
                 # Our own voice detector already cut the audio; Whisper's second
                 # filter could throw away a short "Jarvis" said on its own.
                 vad_filter=False,
+                # A wrong wake-up is worse than asking you to say it again.
+                only_confident=True,
             ),
             "wake",
             heard_log,
@@ -265,7 +267,10 @@ def run_mic_test(settings: Settings) -> int:
 
     print(f"Loading wake-word model '{settings.wake_whisper_model}'...")
     quick = Transcriber(
-        settings.wake_whisper_model, prompt=wake_prompt(settings.wake_names), vad_filter=False
+        settings.wake_whisper_model,
+        prompt=wake_prompt(settings.wake_names),
+        vad_filter=False,
+        only_confident=True,
     )
     mic = Microphone()
     print("Measuring room noise, please stay quiet...")

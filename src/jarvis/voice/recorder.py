@@ -126,15 +126,16 @@ def collect_utterance(
 
 
 TARGET_PEAK = 0.9
-MAX_GAIN = 10.0
+MAX_GAIN = 30.0
 
 
 def louder(audio: Audio) -> Audio:
     """Turn a soft recording up, so you never have to shout.
 
     Like a volume knob: multiply every sample so the loudest one reaches 0.9
-    (1.0 is the maximum). The boost is capped at 10x, so a nearly silent
+    (1.0 is the maximum). The boost is capped at 30x, so a nearly silent
     recording doesn't turn into loud hiss, and loud audio is never turned down.
+    30x is enough for someone talking from across a room.
     """
     peak = float(np.max(np.abs(audio))) if audio.size else 0.0
     if peak == 0.0:
