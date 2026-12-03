@@ -37,10 +37,10 @@ QUIT_WORDS = {"q", "quit", "exit"}
 # A "word" for wake-word matching: letters and apostrophes.
 _WORD = re.compile(r"[A-Za-z']+")
 # How close a word must be to "jarvis" (1.0 = identical). Speech-to-text often
-# writes the name slightly wrong: "jervis" (0.83), "javis" (0.91), "charvis"
-# (0.77) all pass. Real words that only sound a bit alike stay out: "travis"
-# (0.67), "davis" (0.73).
-SIMILAR_ENOUGH = 0.75
+# writes the name slightly wrong: "jervis" (0.83) and "javis" (0.91) pass. Words
+# that only sound a bit alike stay out: "charvis" (0.77), "davis" (0.73),
+# "travis" (0.67), "service" (0.62). Higher = fewer accidental wake-ups.
+SIMILAR_ENOUGH = 0.8
 
 
 # The names Jarvis answers to. Change them in .env: JARVIS_WAKE_WORDS=jarvis,alexa

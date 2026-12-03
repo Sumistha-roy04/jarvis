@@ -54,7 +54,7 @@ def test_utterance_is_none_when_nobody_speaks() -> None:
     [
         ("Jarvis", True),
         ("jervis", True),
-        ("Charvis", True),
+        ("Charvis", False),  # 0.77: too far since we tightened to 0.8
         ("Garvis", True),
         ("Jarvis's", True),
         ("Travis", False),
@@ -686,3 +686,20 @@ def test_a_wave_wakes_jarvis_without_the_name() -> None:
     heard = source(said.append)
     assert said == ["Yes?"]
     assert heard is not None and heard.text == "What's the weather?"
+
+
+class Segment:
+    def __init__(self, text: str, no_speech_prob: float, avg_logprob: float) -> None:
+        self.text, self.no_speech_prob, self.avg_logprob = text, no_speech_prob, avg_logprob
+
+
+def test_confident_text_drops_guesses_made_in_noise() -> None:
+    from jarvis.voice.stt import confident_text
+
+    segments = [
+        Segment(" Hello Jarvis.", no_speech_prob=0.9, avg_logprob=-0.2),  # probably no speech
+        Segment(" Hello Jarvis.", no_speech_prob=0.1, avg_logprob=-1.5),  # mostly guessing
+        Segment(" Hello Jarvis, play music.", no_speech_prob=0.1, avg_logprob=-0.3),
+    ]
+    assert confident_text(segments) == "Hello Jarvis, play music."
+    assert confident_text(segments[:2]) == ""

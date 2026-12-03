@@ -49,6 +49,26 @@ def with_vocabulary(prompt: str, vocabulary: str) -> str:
     return f"{prompt} {words}." if words else prompt
 
 
+# Whisper sometimes "hears" words in noise, and with "Hey Jarvis" as its hint it
+# likes to hear exactly that. Every piece of text comes with two scores we can
+# use to throw such guesses away:
+#   no_speech_prob: how sure Whisper is that there was no speech at all (0-1)
+#   avg_logprob:    how confident it was in the words it wrote (0 = certain;
+#                   below about -1 it was mostly guessing)
+MAX_NO_SPEECH = 0.6
+MIN_CONFIDENCE = -1.0
+
+
+def confident_text(segments: Any) -> str:
+    """Join only the pieces of text Whisper was reasonably sure about."""
+    kept = [
+        segment.text.strip()
+        for segment in segments
+        if segment.no_speech_prob <= MAX_NO_SPEECH and segment.avg_logprob >= MIN_CONFIDENCE
+    ]
+    return " ".join(kept).strip()
+
+
 class Transcriber:
     """Turns audio into text.
 
@@ -63,6 +83,7 @@ class Transcriber:
         prompt: str | None = None,
         beam_size: int = 1,
         vad_filter: bool = True,
+        only_confident: bool = False,
     ) -> None:
         quiet_model_downloads()
         from faster_whisper import WhisperModel
@@ -72,6 +93,7 @@ class Transcriber:
         self.prompt = prompt
         self.beam_size = beam_size
         self.vad_filter = vad_filter
+        self.only_confident = only_confident  # drop text Whisper was guessing at
 
     def __call__(self, audio: Audio) -> str:
         segments, _info = self._model.transcribe(
@@ -82,4 +104,6 @@ class Transcriber:
             # Don't let one misheard sentence steer the next one.
             condition_on_previous_text=False,
         )
+        if self.only_confident:
+            return confident_text(segments)
         return " ".join(segment.text.strip() for segment in segments).strip()
