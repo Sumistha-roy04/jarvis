@@ -9,6 +9,7 @@ into data/models/.
 Privacy: frames stay in memory and are never saved or sent anywhere.
 """
 
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -74,6 +75,9 @@ def watch_hands(
     show: bool = False,
 ) -> None:
     """Watch the webcam until `stop` is set (or Ctrl+C / Esc in the preview window)."""
+    # Ask MediaPipe's C++ side to keep its startup INFO chatter to itself.
+    os.environ.setdefault("GLOG_minloglevel", "2")
+    os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
     try:
         import cv2
         import mediapipe as mp
