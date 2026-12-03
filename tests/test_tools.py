@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -321,13 +321,16 @@ def test_open_app_refuses_unknown_apps_and_other_systems() -> None:
 
 
 def system_tool(
-    runs: list[list[str]], platform: str = "win32", keys: list[tuple[int, int]] | None = None
+    runs: list[list[str]],
+    platform: str = "win32",
+    keys: list[tuple[tuple[int, ...], int]] | None = None,
+    title: str = "Jarvis - Windows PowerShell",
 ) -> Tool:
     def fake_run(command: list[str], **_kwargs: Any) -> None:
         runs.append(command)
 
-    def fake_press(key: int, times: int) -> None:
-        (keys if keys is not None else []).append((key, times))
+    def fake_press(pressed: Sequence[int], times: int) -> None:
+        (keys if keys is not None else []).append((tuple(pressed), times))
 
     return make_system_tool(
         run=fake_run,
@@ -335,23 +338,32 @@ def system_tool(
         pictures=Path("C:/Users/O'Neil/Pictures"),
         now=lambda: datetime(2026, 12, 2, 22, 8, 5),
         press=fake_press,
+        window_title=lambda: title,
     )
 
 
 def test_volume_presses_the_volume_key_several_times() -> None:
     runs: list[list[str]] = []
-    keys: list[tuple[int, int]] = []
+    keys: list[tuple[tuple[int, ...], int]] = []
     assert system_tool(runs, keys=keys).run(action="volume_up") == "Turned the volume up."
-    assert keys == [(0xAF, 5)]
+    assert keys == [((0xAF,), 5)]
     assert runs == []  # no PowerShell: works even when Jarvis runs hidden
 
 
 def test_media_actions_press_one_media_key() -> None:
-    keys: list[tuple[int, int]] = []
+    keys: list[tuple[tuple[int, ...], int]] = []
     tool = system_tool([], keys=keys)
     for action in ("play_pause", "next_track", "previous_track", "mute"):
         tool.run(action=action)
-    assert keys == [(0xB3, 1), (0xB0, 1), (0xB1, 1), (0xAD, 1)]
+    assert keys == [((0xB3,), 1), ((0xB0,), 1), ((0xB1,), 1), ((0xAD,), 1)]
+
+
+def test_in_front_of_youtube_next_and_previous_use_youtube_shortcuts() -> None:
+    keys: list[tuple[tuple[int, ...], int]] = []
+    tool = system_tool([], keys=keys, title="Lofi beats - YouTube - Google Chrome")
+    for action in ("next_track", "previous_track", "play_pause"):
+        tool.run(action=action)
+    assert keys == [((0x10, 0x4E), 1), ((0x12, 0x25), 1), ((0xB3,), 1)]  # Shift+N, Alt+Left
 
 
 def test_screenshot_path_is_safely_quoted() -> None:
