@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     # Loudness that counts as speech. Empty = measure the room at start (recommended).
     mic_threshold: float | None = None
 
+    gestures: bool = (
+        False  # control Jarvis with hand gestures too (needs: uv sync --extra gestures)
+    )
     call_app: str = "whatsapp"  # how "call Mom" calls: "whatsapp" or "phone" (Phone Link)
 
     @property
