@@ -23,14 +23,17 @@ from dataclasses import dataclass
 OPEN_PALM = "Open_Palm"
 FIST = "Closed_Fist"
 POINTING = "Pointing_Up"
+NO_SHAPE = "None"  # a hand is visible but MediaPipe can't name its shape
 
 WAVE_WINDOW = 1.5  # seconds of movement we look at for a wave
 WAVE_TURNS = 3  # left-right direction changes that make a wave
 WAVE_MIN_STEP = 0.04  # ignore wobbles smaller than 4% of the picture
-SWIPE_DISTANCE = 0.25  # a swipe crosses at least a quarter of the picture...
-SWIPE_TIME = 0.5  # ...within half a second
-PINCHED = 0.3  # thumb-index gap (relative to hand size) below this is a pinch
-VOLUME_STEP = 0.06  # move a pinched hand this far up or down for one volume step
+SWIPE_DISTANCE = 0.2  # a swipe crosses at least a fifth of the picture...
+SWIPE_TIME = 0.7  # ...within 0.7 seconds
+SWIPE_WOBBLE = 0.04  # small backwards jitter allowed during a swipe
+PINCHED = 0.45  # thumb-index gap (relative to hand size) below this starts a pinch
+UNPINCHED = 0.6  # ...and it only ends once the gap opens past this (no flicker)
+VOLUME_STEP = 0.04  # move a pinched hand this far up or down for one volume step
 FIST_HOLD = 1.0  # seconds to hold a fist
 COOLDOWN = 1.5  # after wake / swipe / fist, ignore new ones for a moment
 
@@ -79,8 +82,13 @@ class GestureInterpreter:
         return action
 
     def _pinch_volume(self, hand: Hand) -> str | None:
-        """While pinching, every VOLUME_STEP of vertical movement is one volume step."""
-        if hand.pinch >= PINCHED:
+        """While pinching, every VOLUME_STEP of vertical movement is one volume step.
+
+        Two thresholds (PINCHED to start, UNPINCHED to stop) keep a shaky pinch from
+        flickering on and off. A fist or pointing finger is never a pinch.
+        """
+        limit = PINCHED if self._pinch_anchor is None else UNPINCHED
+        if hand.pinch >= limit or hand.gesture in (FIST, POINTING):
             self._pinch_anchor = None
             return None
         if self._pinch_anchor is None:
@@ -108,13 +116,20 @@ class GestureInterpreter:
         return "wake" if turns >= WAVE_TURNS else None
 
     def _swipe(self, now: float) -> str | None:
-        """Pointing finger moved far, fast, in one direction."""
-        recent = [(t, x) for t, x, g in self._path if g == POINTING and now - t <= SWIPE_TIME]
-        if len(recent) < 2:
+        """Pointing finger moved far, fast, in one direction.
+
+        A fast-moving hand is blurry, so the camera often can't name its shape
+        ("None") mid-swipe. Those frames count too, as long as at least one frame
+        clearly showed a pointing finger.
+        """
+        recent = [
+            (x, g) for t, x, g in self._path if g in (POINTING, NO_SHAPE) and now - t <= SWIPE_TIME
+        ]
+        if len(recent) < 2 or all(g != POINTING for _, g in recent):
             return None
-        xs = [x for _, x in recent]
+        xs = [x for x, _ in recent]
         moved = xs[-1] - xs[0]
-        one_way = all((b - a) * moved >= -0.01 for a, b in zip(xs, xs[1:], strict=False))
+        one_way = all((b - a) * moved >= -SWIPE_WOBBLE for a, b in zip(xs, xs[1:], strict=False))
         if abs(moved) >= SWIPE_DISTANCE and one_way:
             return "next_track" if moved > 0 else "previous_track"
         return None

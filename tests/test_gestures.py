@@ -32,9 +32,9 @@ def test_a_still_open_palm_does_nothing() -> None:
 
 
 def test_pinch_and_move_up_or_down_changes_volume() -> None:
-    up = [Hand("None", 0.5, 0.8 - i * 0.025, pinch=0.1) for i in range(16)]  # 3 frames per step
+    up = [Hand("None", 0.5, 0.8 - i * 0.015, pinch=0.1) for i in range(16)]  # 3 frames per step
     assert play(up) == ["volume_up"] * 5
-    down = [Hand("None", 0.5, 0.3 + i * 0.025, pinch=0.1) for i in range(7)]
+    down = [Hand("None", 0.5, 0.3 + i * 0.015, pinch=0.1) for i in range(7)]
     assert play(down) == ["volume_down", "volume_down"]
 
 
@@ -100,3 +100,21 @@ def test_hand_from_result_measures_palm_and_pinch() -> None:
     assert (hand.x, hand.y) == (0.5, 0.6)
     assert abs(hand.pinch - 0.1) < 1e-6
     assert hand_from_result(FakeResult([])) is None
+
+
+def test_blurry_frames_mid_swipe_still_count() -> None:
+    shapes = [POINTING, "None", "None", POINTING, "None", "None"]
+    swipe = [Hand(shape, 0.3 + i * 0.05, 0.5, 1.0) for i, shape in enumerate(shapes)]
+    assert play(swipe) == ["next_track"]
+
+
+def test_a_shaky_pinch_keeps_going() -> None:
+    # Starts below 0.45, wobbles up to 0.55 (still under 0.6): one continuous pinch.
+    gaps = [0.3, 0.55, 0.3, 0.55, 0.3, 0.55]
+    frames = [Hand("None", 0.5, 0.5 - i * 0.015, pinch=g) for i, g in enumerate(gaps)]
+    assert play(frames) == ["volume_up"]
+
+
+def test_a_fist_is_never_a_pinch() -> None:
+    fist = [Hand(FIST, 0.5, 0.8 - i * 0.03, pinch=0.2) for i in range(10)]
+    assert "volume_up" not in play(fist)
