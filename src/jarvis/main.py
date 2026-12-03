@@ -124,7 +124,10 @@ def start_gestures(on_wake: Callable[[], None], settings: Settings, show: bool =
             on_wake()
             return
         print(f"(gesture: {action.replace('_', ' ')})")
-        laptop.run(action=action)
+        try:
+            laptop.run(action=action)
+        except Exception as error:  # one failed key press must not stop the camera
+            print(f"(gesture failed: {error})")
 
     thread = threading.Thread(
         target=watch_hands,
