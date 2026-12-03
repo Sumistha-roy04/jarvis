@@ -1,12 +1,16 @@
 """Tool: control the laptop itself: volume, media keys, screenshots, lock.
 
-On Windows these run small PowerShell snippets. Like the app tool, the model
-only chooses an action name from a fixed list; the PowerShell code is ours.
+Like the app tool, the model only chooses an action name from a fixed list.
 
-Volume and media work by "pressing" the keyboard's media keys in software
-(virtual key codes 173-179), exactly as if you pressed them yourself.
+Volume and media work by pressing the keyboard's media keys in software,
+exactly as if you pressed them yourself. We call Windows' own keybd_event
+function directly (through ctypes), inside Jarvis's process. The old way
+started PowerShell for every key, which was slow and failed completely when
+Jarvis ran hidden (autostart). YouTube in the browser, Spotify and other
+players all listen for these keys.
 """
 
+import ctypes
 import subprocess
 import sys
 from collections.abc import Callable
@@ -15,15 +19,31 @@ from pathlib import Path
 from typing import Any
 
 from jarvis.tools.base import Tool
+from jarvis.voice.tts import powershell_path
 
 Runner = Callable[..., Any]
+PressKey = Callable[[int, int], None]  # (virtual key code, how many times)
 
 VOLUME_STEPS = 5  # each key press changes the volume by 2%
 
+# Windows virtual key codes for the media keys.
+KEYS = {
+    "mute": 0xAD,
+    "volume_down": 0xAE,
+    "volume_up": 0xAF,
+    "next_track": 0xB0,
+    "previous_track": 0xB1,
+    "play_pause": 0xB3,
+}
+_EXTENDED_KEY, _KEY_UP = 0x1, 0x2
 
-def _press(key_code: int, times: int = 1) -> str:
-    keys = f"[char]{key_code}" if times == 1 else f"([string][char]{key_code}) * {times}"
-    return f"(New-Object -ComObject WScript.Shell).SendKeys({keys})"
+
+def press_key(key_code: int, times: int = 1) -> None:
+    """Press and release a key, like a finger would (Windows only)."""
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    for _ in range(times):
+        user32.keybd_event(key_code, 0, _EXTENDED_KEY, 0)
+        user32.keybd_event(key_code, 0, _EXTENDED_KEY | _KEY_UP, 0)
 
 
 def _screenshot_script(path: Path) -> str:
@@ -55,6 +75,7 @@ def make_system_tool(
     platform: str = sys.platform,
     pictures: Path | None = None,
     now: Callable[[], datetime] = datetime.now,
+    press: PressKey = press_key,
 ) -> Tool:
     def control_laptop(action: str) -> str:
         if action not in ACTIONS:
@@ -63,20 +84,13 @@ def make_system_tool(
             return "Laptop control is only supported on Windows for now."
 
         path = (pictures or Path.home() / "Pictures") / f"Jarvis-{now():%Y%m%d-%H%M%S}.png"
-        scripts = {
-            "volume_up": _press(175, VOLUME_STEPS),
-            "volume_down": _press(174, VOLUME_STEPS),
-            "mute": _press(173),
-            "play_pause": _press(179),
-            "next_track": _press(176),
-            "previous_track": _press(177),
-            "screenshot": _screenshot_script(path),
-        }
-        if action == "lock":
+        if action in KEYS:
+            press(KEYS[action], VOLUME_STEPS if action.startswith("volume") else 1)
+        elif action == "lock":
             run(["rundll32.exe", "user32.dll,LockWorkStation"], check=False)
-        else:
-            command = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
-            run([*command, scripts[action]], check=False, timeout=20)
+        else:  # screenshot
+            command = [powershell_path(), "-NoProfile", "-NonInteractive", "-Command"]
+            run([*command, _screenshot_script(path)], check=False, timeout=20)
         return ACTIONS[action].format(path=path)
 
     return Tool(

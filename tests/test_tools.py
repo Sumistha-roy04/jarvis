@@ -320,23 +320,38 @@ def test_open_app_refuses_unknown_apps_and_other_systems() -> None:
 # ----- control the laptop -----
 
 
-def system_tool(runs: list[list[str]], platform: str = "win32") -> Tool:
+def system_tool(
+    runs: list[list[str]], platform: str = "win32", keys: list[tuple[int, int]] | None = None
+) -> Tool:
     def fake_run(command: list[str], **_kwargs: Any) -> None:
         runs.append(command)
+
+    def fake_press(key: int, times: int) -> None:
+        (keys if keys is not None else []).append((key, times))
 
     return make_system_tool(
         run=fake_run,
         platform=platform,
         pictures=Path("C:/Users/O'Neil/Pictures"),
         now=lambda: datetime(2026, 12, 2, 22, 8, 5),
+        press=fake_press,
     )
 
 
 def test_volume_presses_the_volume_key_several_times() -> None:
     runs: list[list[str]] = []
-    assert system_tool(runs).run(action="volume_up") == "Turned the volume up."
-    assert runs[0][:2] == ["powershell", "-NoProfile"]
-    assert "[char]175) * 5" in runs[0][-1]
+    keys: list[tuple[int, int]] = []
+    assert system_tool(runs, keys=keys).run(action="volume_up") == "Turned the volume up."
+    assert keys == [(0xAF, 5)]
+    assert runs == []  # no PowerShell: works even when Jarvis runs hidden
+
+
+def test_media_actions_press_one_media_key() -> None:
+    keys: list[tuple[int, int]] = []
+    tool = system_tool([], keys=keys)
+    for action in ("play_pause", "next_track", "previous_track", "mute"):
+        tool.run(action=action)
+    assert keys == [(0xB3, 1), (0xB0, 1), (0xB1, 1), (0xAD, 1)]
 
 
 def test_screenshot_path_is_safely_quoted() -> None:
@@ -344,6 +359,7 @@ def test_screenshot_path_is_safely_quoted() -> None:
     result = system_tool(runs).run(action="screenshot")
     assert result.endswith("Jarvis-20261202-220805.png.")
     assert "O''Neil" in runs[0][-1]  # the apostrophe can't end the PowerShell string
+    assert runs[0][0].endswith("powershell.exe")  # full path, like the speaker
 
 
 def test_lock_and_unknown_actions() -> None:
