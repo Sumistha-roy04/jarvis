@@ -32,7 +32,7 @@ INSTALL_HINT = (
 OnAction = Callable[[str], None]
 
 # Landmark numbers MediaPipe uses for the points we need.
-WRIST, THUMB_TIP, INDEX_TIP, MIDDLE_KNUCKLE = 0, 4, 8, 9
+MIDDLE_KNUCKLE = 9  # the palm's centre, near enough
 
 
 def ensure_model(folder: Path) -> Path:
@@ -47,23 +47,17 @@ def ensure_model(folder: Path) -> Path:
     return path
 
 
-def _distance(a: Any, b: Any) -> float:
-    return float(((a.x - b.x) ** 2 + (a.y - b.y) ** 2) ** 0.5)
-
-
 def hand_from_result(result: Any) -> Hand | None:
     """Turn MediaPipe's answer for one frame into our simple Hand (or None)."""
     if not result.hand_landmarks:
         return None
     points = result.hand_landmarks[0]
     gesture = result.gestures[0][0].category_name if result.gestures else "None"
-    size = _distance(points[WRIST], points[MIDDLE_KNUCKLE]) or 1.0
     palm = points[MIDDLE_KNUCKLE]
     return Hand(
         gesture=gesture or "None",
         x=float(palm.x),
         y=float(palm.y),
-        pinch=_distance(points[THUMB_TIP], points[INDEX_TIP]) / size,
     )
 
 
@@ -103,7 +97,7 @@ def watch_hands(
     brain = GestureInterpreter()
     started = time.monotonic()
     print(
-        "(gestures on: wave = wake, pinch + move = volume, "
+        "(gestures on: wave = wake, thumb up / down = volume, "
         "point + swipe = next/previous, fist = pause)"
     )
     try:
@@ -146,7 +140,7 @@ def _preview(cv2: Any, frame: Any, hand: Hand | None, action: str | None) -> boo
     if hand:
         centre = (int(hand.x * width), int(hand.y * height))
         cv2.circle(frame, centre, 12, (255, 200, 0), 2)
-        label = f"{hand.gesture}  pinch {hand.pinch:.2f}"
+        label = hand.gesture
         cv2.putText(frame, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 200, 0), 2)
     if action:
         cv2.putText(frame, action, (10, 70), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3)
