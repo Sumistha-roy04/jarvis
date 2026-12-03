@@ -671,3 +671,18 @@ def test_meter_line_fits_a_narrow_window() -> None:
     from jarvis.voice.mic_test import meter_line
 
     assert len(meter_line(0.5, 0.99, speaking=True)) < 60
+
+
+def test_a_wave_wakes_jarvis_without_the_name() -> None:
+    said: list[str] = []
+    waves = iter([False, True])
+    source = wake_word(
+        listen_quietly=lambda: None,  # nobody is talking
+        quick_transcribe=lambda _a: "",
+        listen=lambda: np.zeros(1, dtype=np.float32),
+        transcribe=lambda _a: "What's the weather?",
+        woken=lambda: next(waves),
+    )
+    heard = source(said.append)
+    assert said == ["Yes?"]
+    assert heard is not None and heard.text == "What's the weather?"
