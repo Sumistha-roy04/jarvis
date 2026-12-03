@@ -40,6 +40,7 @@ def test_default_tools_have_valid_schemas() -> None:
     registry = default_tools(MemoryStore(":memory:"))
     assert registry.names() == [
         "calculate",
+        "call_contact",
         "control_laptop",
         "get_weather",
         "open_app",
@@ -352,3 +353,47 @@ def test_lock_and_unknown_actions() -> None:
     assert system_tool(runs).run(action="shutdown").startswith("Unknown action")
     assert "only supported on Windows" in system_tool(runs, "linux").run(action="mute")
     assert len(runs) == 1
+
+
+# ----- contacts and calling -----
+
+
+def test_clean_number_keeps_digits_and_plus() -> None:
+    from jarvis.tools.contacts import clean_number
+
+    assert clean_number("+91 98765-43210") == "+919876543210"
+    assert clean_number("09876543210") == "09876543210"
+    with pytest.raises(ValueError):
+        clean_number("hello")
+
+
+def test_contact_book_saves_and_finds_with_small_mistakes(tmp_path: Path) -> None:
+    from jarvis.tools.contacts import ContactBook
+
+    book = ContactBook(tmp_path / "contacts.json")
+    assert book.add("Mom", "+91 98765 43210") == "mom"
+    book.add("Priya Sharma", "+919000000001")
+    assert book.find("Mom") == ("mom", "+919876543210")
+    assert book.find("my mum") == ("mom", "+919876543210")  # misheard, still found
+    assert book.find("Priya Sharma.") == ("priya sharma", "+919000000001")
+    assert book.find("Rahul") is None
+    assert book.remove("mom") and book.find("mom") is None
+
+
+def test_call_opens_whatsapp_or_phone_link_for_saved_contacts_only(tmp_path: Path) -> None:
+    from jarvis.tools.contacts import ContactBook, make_call_tool
+
+    book = ContactBook(tmp_path / "contacts.json")
+    book.add("Mom", "+919876543210")
+    commands: list[list[str]] = []
+    tool = make_call_tool(book, run=commands.append, platform="win32")
+
+    assert "Opened WhatsApp for Mom" in tool.run(name="mom")
+    assert tool.run(name="Mom", app="phone") == "Calling Mom through Phone Link."
+    assert commands == [
+        ["cmd", "/c", "start", "", "whatsapp://send?phone=919876543210"],
+        ["cmd", "/c", "start", "", "tel:+919876543210"],
+    ]
+    # Unknown names are never dialled.
+    assert "not in your contacts (saved: mom)" in tool.run(name="Rahul")
+    assert len(commands) == 2
