@@ -13,7 +13,7 @@ players all listen for these keys.
 import ctypes
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,7 +22,7 @@ from jarvis.tools.base import Tool
 from jarvis.voice.tts import powershell_path
 
 Runner = Callable[..., Any]
-PressKey = Callable[[int, int], None]  # (virtual key code, how many times)
+PressKeys = Callable[[Sequence[int], int], None]  # (keys held together, how many times)
 
 VOLUME_STEPS = 5  # each key press changes the volume by 2%
 
@@ -35,15 +35,36 @@ KEYS = {
     "previous_track": 0xB1,
     "play_pause": 0xB3,
 }
+SHIFT, ALT, LEFT_ARROW, LETTER_N = 0x10, 0x12, 0x25, 0x4E
+
+# On a YouTube page the media "next" key often does nothing (a single video has
+# no playlist), so in front of YouTube we use YouTube's own shortcuts instead:
+# Shift+N plays the "up next" video, and Alt+Left (browser back) returns to the
+# video before it.
+YOUTUBE_KEYS = {"next_track": (SHIFT, LETTER_N), "previous_track": (ALT, LEFT_ARROW)}
+
 _EXTENDED_KEY, _KEY_UP = 0x1, 0x2
+_EXTENDED = {LEFT_ARROW, *KEYS.values()}  # keys Windows marks as "extended"
 
 
-def press_key(key_code: int, times: int = 1) -> None:
-    """Press and release a key, like a finger would (Windows only)."""
+def press_keys(keys: Sequence[int], times: int = 1) -> None:
+    """Hold the keys down in order, then let go in reverse, like fingers would (Windows)."""
     user32 = ctypes.windll.user32  # type: ignore[attr-defined]
     for _ in range(times):
-        user32.keybd_event(key_code, 0, _EXTENDED_KEY, 0)
-        user32.keybd_event(key_code, 0, _EXTENDED_KEY | _KEY_UP, 0)
+        for key in keys:
+            user32.keybd_event(key, 0, _EXTENDED_KEY if key in _EXTENDED else 0, 0)
+        for key in reversed(keys):
+            flags = (_EXTENDED_KEY if key in _EXTENDED else 0) | _KEY_UP
+            user32.keybd_event(key, 0, flags, 0)
+
+
+def front_window_title() -> str:
+    """The title of the window you're looking at, e.g. 'Song - YouTube - Google Chrome'."""
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    window = user32.GetForegroundWindow()
+    buffer = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(window, buffer, 512)
+    return str(buffer.value)
 
 
 def _screenshot_script(path: Path) -> str:
@@ -75,7 +96,8 @@ def make_system_tool(
     platform: str = sys.platform,
     pictures: Path | None = None,
     now: Callable[[], datetime] = datetime.now,
-    press: PressKey = press_key,
+    press: PressKeys = press_keys,
+    window_title: Callable[[], str] = front_window_title,
 ) -> Tool:
     def control_laptop(action: str) -> str:
         if action not in ACTIONS:
@@ -84,8 +106,10 @@ def make_system_tool(
             return "Laptop control is only supported on Windows for now."
 
         path = (pictures or Path.home() / "Pictures") / f"Jarvis-{now():%Y%m%d-%H%M%S}.png"
-        if action in KEYS:
-            press(KEYS[action], VOLUME_STEPS if action.startswith("volume") else 1)
+        if action in YOUTUBE_KEYS and "YouTube" in window_title():
+            press(YOUTUBE_KEYS[action], 1)
+        elif action in KEYS:
+            press((KEYS[action],), VOLUME_STEPS if action.startswith("volume") else 1)
         elif action == "lock":
             run(["rundll32.exe", "user32.dll,LockWorkStation"], check=False)
         else:  # screenshot
