@@ -142,12 +142,29 @@ def wake_word(
     on_state: OnState = _ignore,
     flush: Callable[[], None] = _nothing,
     names: tuple[str, ...] = DEFAULT_NAMES,
+    woken: Callable[[], bool] = lambda: False,
 ) -> RequestSource:
     """Wait for the name, then take the request (said together or after "Yes?").
 
     `flush` throws away audio the microphone heard meanwhile, so Jarvis never
     listens to its own voice (its last answer, or its "Yes?").
+    `woken` is another way to wake up, e.g. a hand wave seen by the webcam;
+    it's checked every time `listen_quietly` returns.
     """
+
+    def take_request(say: Say) -> Heard:
+        """The name was said (or a wave seen) on its own: answer "Yes?" and listen."""
+        on_state("listening")
+        say("Yes?")
+        flush()
+        print("listening...")
+        request = listen()
+        if request is None:
+            print("(I didn't hear anything)")
+            on_state("idle")
+            return Heard("")
+        on_state("thinking")
+        return _timed(transcribe, request)
 
     def next_request(say: Say) -> Heard | None:
         called = " or ".join(f"'Hello {name.title()}'" for name in names)
@@ -156,6 +173,9 @@ def wake_word(
         try:
             while True:
                 audio = listen_quietly()
+                if woken():
+                    print("(woken by a wave)")
+                    return take_request(say)
                 if audio is None:
                     continue  # silence: keep waiting
                 said = quick_transcribe(audio)
@@ -171,17 +191,7 @@ def wake_word(
                     on_state("thinking")
                     heard = _timed(transcribe, audio)
                     return Heard(find_wake_word(heard.text, names) or heard.text, heard.stt_seconds)
-                on_state("listening")
-                say("Yes?")
-                flush()
-                print("listening...")
-                request = listen()
-                if request is None:
-                    print("(I didn't hear anything)")
-                    on_state("idle")
-                    return Heard("")
-                on_state("thinking")
-                return _timed(transcribe, request)
+                return take_request(say)
         except KeyboardInterrupt:
             return None
 

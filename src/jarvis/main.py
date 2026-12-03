@@ -13,6 +13,7 @@ import logging
 import sys
 import threading
 import time
+from collections.abc import Callable
 
 from jarvis import __version__
 from jarvis.config import Settings, get_settings
@@ -111,7 +112,52 @@ def start_warm_up(agent: Agent) -> threading.Thread:
     return thread
 
 
-def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = False) -> int:
+def start_gestures(on_wake: Callable[[], None], settings: Settings, show: bool = False) -> None:
+    """Watch the webcam on a background thread; laptop gestures act at once."""
+    from jarvis.gestures.camera import watch_hands
+    from jarvis.tools.system import make_system_tool
+
+    laptop = make_system_tool()
+
+    def on_action(action: str) -> None:
+        if action == "wake":
+            on_wake()
+            return
+        print(f"(gesture: {action.replace('_', ' ')})")
+        laptop.run(action=action)
+
+    thread = threading.Thread(
+        target=watch_hands,
+        args=(on_action, settings.data_dir / "models"),
+        kwargs={"show": show},
+        daemon=True,
+    )
+    thread.start()
+
+
+def run_gestures(settings: Settings, show: bool) -> int:
+    """`jarvis gestures`: only the hand controls, with an optional camera preview."""
+    from jarvis.gestures.camera import watch_hands
+    from jarvis.tools.system import make_system_tool
+
+    laptop = make_system_tool()
+
+    def on_action(action: str) -> None:
+        print(f"gesture: {action.replace('_', ' ')}")
+        if action != "wake":
+            laptop.run(action=action)
+
+    watch_hands(on_action, settings.data_dir / "models", show=show)
+    return 0
+
+
+def run_voice(
+    agent: Agent,
+    settings: Settings,
+    wake: bool = False,
+    orb: bool = False,
+    gestures: bool = False,
+) -> int:
     """Load the voice parts (slow the first time: Whisper downloads its models)."""
     from jarvis.voice.heard_log import logged
     from jarvis.voice.loop import voice_chat
@@ -154,6 +200,19 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
             SilenceDetector(threshold=threshold, silence_seconds=settings.silence_seconds)
         )
 
+    # A hand wave can wake Jarvis too. The webcam thread raises a flag; the wake
+    # loop checks it every time a (short) quiet recording ends.
+    waved = threading.Event()
+
+    def woken() -> bool:
+        if waved.is_set():
+            waved.clear()
+            return True
+        return False
+
+    if gestures:
+        start_gestures(waved.set, settings)
+
     if wake:
         print(f"Loading wake-word model '{settings.wake_whisper_model}'...")
         quick = logged(
@@ -171,7 +230,11 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
         source = wake_word(
             listen_quietly=lambda: mic.record(
                 SilenceDetector(
-                    threshold=threshold, silence_seconds=0.6, max_seconds=8.0, wait_seconds=30.0
+                    threshold=threshold,
+                    silence_seconds=0.6,
+                    max_seconds=8.0,
+                    # With gestures on, come up for air every second to check for a wave.
+                    wait_seconds=1.0 if gestures else 30.0,
                 )
             ),
             quick_transcribe=quick,
@@ -180,6 +243,7 @@ def run_voice(agent: Agent, settings: Settings, wake: bool = False, orb: bool = 
             on_state=on_state or (lambda _state: None),
             flush=mic.flush,
             names=settings.wake_names,
+            woken=woken,
         )
     else:
         source = push_to_talk(
@@ -280,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
     parser.add_argument(
         "command",
-        choices=["doctor", "chat", "voice", "autostart", "mic-test", "contact"],
+        choices=["doctor", "chat", "voice", "autostart", "mic-test", "contact", "gestures"],
         help="what to run",
     )
     parser.add_argument(
@@ -293,6 +357,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--orb", action="store_true", help="voice mode: show a glowing orb while Jarvis is active"
+    )
+    parser.add_argument(
+        "--gestures",
+        action="store_true",
+        help="voice mode: also control Jarvis with hand gestures (webcam)",
+    )
+    parser.add_argument(
+        "--show", action="store_true", help="gestures: show the camera with what Jarvis sees"
     )
     args = parser.parse_args(argv)
 
@@ -311,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
         return manage_contacts(settings, args.extra)
     if args.command == "mic-test":
         return run_mic_test(settings)
+    if args.command == "gestures":
+        return run_gestures(settings, show=args.show)
     logging.basicConfig(
         level=settings.log_level.upper(), format="%(levelname)s %(name)s: %(message)s"
     )
@@ -323,7 +397,13 @@ def main(argv: list[str] | None = None) -> int:
         tools = default_tools(memory, settings.contacts_path, settings.call_app)
         agent = Agent(client, memory, tools=tools, history_limit=settings.history_limit)
         if args.command == "voice":
-            return run_voice(agent, settings, wake=args.wake, orb=args.orb)
+            return run_voice(
+                agent,
+                settings,
+                wake=args.wake,
+                orb=args.orb,
+                gestures=args.gestures or settings.gestures,
+            )
         start_warm_up(agent)
         return chat(agent, memory, tools.names())
     finally:
