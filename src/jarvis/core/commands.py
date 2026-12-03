@@ -52,6 +52,7 @@ LAPTOP_ACTIONS: list[tuple[re.Pattern[str], str]] = [
         "next_track",
     ),
     (re.compile(r"^previous( song| track| video)?$|^go back( a)? (song|track)$"), "previous_track"),
+    (re.compile(r"^skip( the| this)? (ad|ads|advert|advertisement)$"), "skip_ad"),
     (re.compile(r"^(take|capture) (a )?screenshot$|^screenshot$"), "screenshot"),
     (re.compile(r"^lock( the| my)? (laptop|computer|pc|screen)$"), "lock"),
 ]
