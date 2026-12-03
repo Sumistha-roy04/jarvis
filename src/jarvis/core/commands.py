@@ -94,6 +94,17 @@ def match_command(text: str) -> Command | None:
     if search:
         return Command("play_youtube", {"query": search["q"], "play": False})
 
+    # "call mom", "call mom on whatsapp", "phone dad", "give priya a call"
+    call = re.match(
+        r"^(call|phone|ring|dial)( to)? (?P<name>.+?)( on (?P<app>whatsapp|phone|mobile))?$", said
+    ) or re.match(r"^give (?P<name>.+?) a (call|ring)$", said)
+    if call:
+        app = call.groupdict().get("app") or ""
+        arguments: dict[str, Any] = {"name": call["name"]}
+        if app:
+            arguments["app"] = "phone" if app == "mobile" else app
+        return Command("call_contact", arguments)
+
     # "play X", "play X on youtube"
     play = re.match(r"^play (?P<q>.+?)( on youtube)?$", said)
     if play and play["q"] not in {"music", "it", "the music", "song"}:
