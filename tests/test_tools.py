@@ -325,6 +325,7 @@ def system_tool(
     platform: str = "win32",
     keys: list[tuple[tuple[int, ...], int]] | None = None,
     title: str = "Jarvis - Windows PowerShell",
+    skip_button: bool = True,
 ) -> Tool:
     def fake_run(command: list[str], **_kwargs: Any) -> None:
         runs.append(command)
@@ -339,6 +340,7 @@ def system_tool(
         now=lambda: datetime(2026, 12, 2, 22, 8, 5),
         press=fake_press,
         window_title=lambda: title,
+        skip_ad=lambda: skip_button,
     )
 
 
@@ -363,7 +365,12 @@ def test_in_front_of_youtube_next_and_previous_use_youtube_shortcuts() -> None:
     tool = system_tool([], keys=keys, title="Lofi beats - YouTube - Google Chrome")
     for action in ("next_track", "previous_track", "play_pause"):
         tool.run(action=action)
-    assert keys == [((0x10, 0x4E), 1), ((0x12, 0x25), 1), ((0xB3,), 1)]  # Shift+N, Alt+Left
+    assert keys == [((0x10, 0x4E), 1), ((0xA6,), 1), ((0xB3,), 1)]  # Shift+N, Browser Back
+
+
+def test_skip_ad_presses_the_skip_button_when_there_is_one() -> None:
+    assert system_tool([]).run(action="skip_ad") == "Skipped the ad."
+    assert "no Skip button" in system_tool([], skip_button=False).run(action="skip_ad")
 
 
 def test_screenshot_path_is_safely_quoted() -> None:

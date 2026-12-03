@@ -35,16 +35,16 @@ KEYS = {
     "previous_track": 0xB1,
     "play_pause": 0xB3,
 }
-SHIFT, ALT, LEFT_ARROW, LETTER_N = 0x10, 0x12, 0x25, 0x4E
+SHIFT, LETTER_N, BROWSER_BACK = 0x10, 0x4E, 0xA6
 
 # On a YouTube page the media "next" key often does nothing (a single video has
-# no playlist), so in front of YouTube we use YouTube's own shortcuts instead:
-# Shift+N plays the "up next" video, and Alt+Left (browser back) returns to the
-# video before it.
-YOUTUBE_KEYS = {"next_track": (SHIFT, LETTER_N), "previous_track": (ALT, LEFT_ARROW)}
+# no playlist), so in front of YouTube we use other keys instead: Shift+N is
+# YouTube's "play the up next video", and the Browser Back key (the one some
+# keyboards and mice have) returns to the video before it.
+YOUTUBE_KEYS = {"next_track": (SHIFT, LETTER_N), "previous_track": (BROWSER_BACK,)}
 
 _EXTENDED_KEY, _KEY_UP = 0x1, 0x2
-_EXTENDED = {LEFT_ARROW, *KEYS.values()}  # keys Windows marks as "extended"
+_EXTENDED = {BROWSER_BACK, *KEYS.values()}  # keys Windows marks as "extended"
 
 
 def press_keys(keys: Sequence[int], times: int = 1) -> None:
@@ -65,6 +65,39 @@ def front_window_title() -> str:
     buffer = ctypes.create_unicode_buffer(512)
     user32.GetWindowTextW(window, buffer, 512)
     return str(buffer.value)
+
+
+def click_skip_ad() -> bool:
+    """Find YouTube's "Skip" button in the window in front and press it (Windows).
+
+    There is no keyboard shortcut for skipping an ad. Instead we use Windows UI
+    Automation, the same system screen readers use to find buttons by their
+    name, and "invoke" the button as if it were clicked. Returns False when no
+    Skip button is showing (the ad can't be skipped yet, or there is no ad).
+    """
+    import comtypes
+    import comtypes.client
+
+    comtypes.CoInitialize()  # once per thread, before using COM
+    comtypes.client.GetModule("UIAutomationCore.dll")
+    from comtypes.gen import UIAutomationClient as uia  # made by GetModule above
+
+    automation = comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    window = automation.ElementFromHandle(user32.GetForegroundWindow())
+    for name in SKIP_BUTTON_NAMES:
+        found = window.FindFirst(
+            uia.TreeScope_Descendants,
+            automation.CreatePropertyCondition(uia.UIA_NamePropertyId, name),
+        )
+        if found:
+            pattern = found.GetCurrentPattern(uia.UIA_InvokePatternId)
+            pattern.QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
+            return True
+    return False
+
+
+SKIP_BUTTON_NAMES = ("Skip", "Skip Ad", "Skip Ads", "Skip ad", "Skip ads")
 
 
 def _screenshot_script(path: Path) -> str:
@@ -88,7 +121,9 @@ ACTIONS: dict[str, str] = {
     "previous_track": "Went back to the previous track.",
     "screenshot": "Saved a screenshot to {path}.",
     "lock": "Locked the laptop.",
+    "skip_ad": "Skipped the ad.",
 }
+NO_SKIP_BUTTON = "There's no Skip button yet. YouTube shows it a few seconds into the ad."
 
 
 def make_system_tool(
@@ -98,6 +133,7 @@ def make_system_tool(
     now: Callable[[], datetime] = datetime.now,
     press: PressKeys = press_keys,
     window_title: Callable[[], str] = front_window_title,
+    skip_ad: Callable[[], bool] = click_skip_ad,
 ) -> Tool:
     def control_laptop(action: str) -> str:
         if action not in ACTIONS:
@@ -106,6 +142,12 @@ def make_system_tool(
             return "Laptop control is only supported on Windows for now."
 
         path = (pictures or Path.home() / "Pictures") / f"Jarvis-{now():%Y%m%d-%H%M%S}.png"
+        if action == "skip_ad":
+            try:
+                found = skip_ad()
+            except Exception as error:  # UI Automation can fail on unusual windows
+                return f"Couldn't look for the Skip button: {error}"
+            return ACTIONS[action] if found else NO_SKIP_BUTTON
         if action in YOUTUBE_KEYS and "YouTube" in window_title():
             press(YOUTUBE_KEYS[action], 1)
         elif action in KEYS:
@@ -121,7 +163,7 @@ def make_system_tool(
         name="control_laptop",
         description=(
             "Control the laptop: change or mute the volume, play/pause or skip media, "
-            "take a screenshot, or lock the screen."
+            "skip a YouTube ad, take a screenshot, or lock the screen."
         ),
         parameters={
             "type": "object",

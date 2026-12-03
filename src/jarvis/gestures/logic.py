@@ -15,6 +15,7 @@ The rules:
 - Peace sign (two fingers) held for a moment       -> "next_track"
 - One finger pointing up, held for a moment        -> "previous_track"
 - Fist held for a moment                           -> "play_pause"
+- Open palm held still for a second ("stop!")      -> "skip_ad"
 """
 
 from collections import deque
@@ -36,6 +37,8 @@ THUMB_REPEAT = 0.6  # ...then one more step this often while you keep holding it
 SIGN_HOLD = 0.6  # hold a sign this long so a hand passing through doesn't count
 # Signs you hold still, and what each one does.
 SIGNS = {FIST: "play_pause", VICTORY: "next_track", POINTING: "previous_track"}
+PALM_HOLD = 1.0  # an open palm must be held a full second...
+PALM_STILL = 0.06  # ...without moving more than this, so a wave never counts
 HAND_LOST = 0.5  # a fast hand blurs and vanishes for a frame or two; wait this long to forget it
 COOLDOWN = 1.5  # after wake or a sign, ignore new ones for a moment
 
@@ -56,7 +59,7 @@ class GestureInterpreter:
         self._path: deque[tuple[float, float, str]] = deque()  # (time, x, gesture)
         self._quiet_until = 0.0
         self._thumb: tuple[str, float] | None = None  # (which thumb, when the next step is due)
-        self._sign: tuple[str, float] | None = None  # (which sign, since when)
+        self._sign: tuple[str, float, float] | None = None  # (which sign, since when, where)
         self._last_seen = 0.0
 
     def feed(self, hand: Hand | None, now: float) -> str | None:
@@ -78,7 +81,7 @@ class GestureInterpreter:
 
         if now < self._quiet_until:
             return None
-        action = self._wave() or self._held_sign(hand.gesture, now)
+        action = self._wave() or self._held_sign(hand, now)
         if action:
             self._quiet_until = now + COOLDOWN
             self._path.clear()
@@ -109,11 +112,16 @@ class GestureInterpreter:
             direction, anchor = new_direction, x
         return "wake" if turns >= WAVE_TURNS else None
 
-    def _held_sign(self, gesture: str, now: float) -> str | None:
-        """A sign from SIGNS held steadily for SIGN_HOLD seconds."""
-        if gesture not in SIGNS:
+    def _held_sign(self, hand: Hand, now: float) -> str | None:
+        """A sign from SIGNS held for SIGN_HOLD seconds, or a still open palm for PALM_HOLD."""
+        gesture = hand.gesture
+        if gesture not in SIGNS and gesture != OPEN_PALM:
             self._sign = None
             return None
-        if self._sign is None or self._sign[0] != gesture:
-            self._sign = (gesture, now)
-        return SIGNS[gesture] if now - self._sign[1] >= SIGN_HOLD else None
+        moved = self._sign is not None and abs(hand.x - self._sign[2]) > PALM_STILL
+        if self._sign is None or self._sign[0] != gesture or (gesture == OPEN_PALM and moved):
+            self._sign = (gesture, now, hand.x)  # (re)start the clock
+        held = now - self._sign[1]
+        if gesture == OPEN_PALM:
+            return "skip_ad" if held >= PALM_HOLD else None
+        return SIGNS[gesture] if held >= SIGN_HOLD else None

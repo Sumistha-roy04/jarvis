@@ -47,6 +47,8 @@ from jarvis.core.commands import Command, match_command, tidy
         ("Mute.", Command("control_laptop", {"action": "mute"})),
         ("Pause the music", Command("control_laptop", {"action": "play_pause"})),
         ("Next song", Command("control_laptop", {"action": "next_track"})),
+        ("Skip the ad", Command("control_laptop", {"action": "skip_ad"})),
+        ("Skip ads.", Command("control_laptop", {"action": "skip_ad"})),
         ("Take a screenshot.", Command("control_laptop", {"action": "screenshot"})),
         ("Lock my laptop", Command("control_laptop", {"action": "lock"})),
     ],
