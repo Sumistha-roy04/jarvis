@@ -36,8 +36,8 @@ def test_waving_an_open_palm_wakes_jarvis_once() -> None:
     assert play([palm(x) for x in xs]) == ["wake"]
 
 
-def test_a_still_open_palm_does_nothing() -> None:
-    assert play([palm(0.5 + (i % 2) * 0.01) for i in range(30)]) == []
+def test_a_still_open_palm_is_not_a_wave() -> None:
+    assert "wake" not in play([palm(0.5 + (i % 2) * 0.01) for i in range(30)])
 
 
 def test_holding_a_fist_toggles_play_pause_once_per_cooldown() -> None:
@@ -115,3 +115,13 @@ def test_a_sign_flashed_for_a_moment_does_nothing() -> None:
 def test_holding_a_sign_longer_does_not_repeat_within_the_cooldown() -> None:
     held = [Hand(VICTORY, 0.5, 0.5) for _ in range(30)]  # 2 seconds
     assert play(held) == ["next_track"]
+
+
+def test_a_still_open_palm_for_a_second_skips_the_ad() -> None:
+    held = [palm(0.5 + (i % 2) * 0.01) for i in range(20)]  # tiny wobble is fine
+    assert play(held) == ["skip_ad"]
+
+
+def test_a_moving_open_palm_never_skips_the_ad() -> None:
+    drifting = [palm(0.2 + i * 0.02) for i in range(30)]  # slow slide across
+    assert "skip_ad" not in play(drifting)

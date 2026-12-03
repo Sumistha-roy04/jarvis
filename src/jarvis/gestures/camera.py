@@ -98,7 +98,8 @@ def watch_hands(
     started = time.monotonic()
     print(
         "(gestures on: wave = wake, thumb up / down = volume, "
-        "peace sign = next, one finger up = previous, fist = pause)"
+        "peace sign = next, one finger up = previous, fist = pause, "
+        "still open palm = skip ad)"
     )
     try:
         with vision.GestureRecognizer.create_from_options(options) as recognizer:
