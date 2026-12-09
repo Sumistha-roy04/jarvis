@@ -35,13 +35,17 @@ KEYS = {
     "previous_track": 0xB1,
     "play_pause": 0xB3,
 }
-SHIFT, LETTER_N, BROWSER_BACK = 0x10, 0x4E, 0xA6
+SHIFT, LETTER_K, LETTER_N, BROWSER_BACK = 0x10, 0x4B, 0x4E, 0xA6
 
-# On a YouTube page the media "next" key often does nothing (a single video has
-# no playlist), so in front of YouTube we use other keys instead: Shift+N is
-# YouTube's "play the up next video", and the Browser Back key (the one some
-# keyboards and mice have) returns to the video before it.
-YOUTUBE_KEYS = {"next_track": (SHIFT, LETTER_N), "previous_track": (BROWSER_BACK,)}
+# On a YouTube page the media keys often do nothing (Windows may send them to
+# another player, and a single video has no playlist), so in front of YouTube
+# we press YouTube's own shortcuts instead: K is play/pause, Shift+N plays the
+# "up next" video, and the Browser Back key returns to the video before it.
+YOUTUBE_KEYS = {
+    "play_pause": (LETTER_K,),
+    "next_track": (SHIFT, LETTER_N),
+    "previous_track": (BROWSER_BACK,),
+}
 
 _EXTENDED_KEY, _KEY_UP = 0x1, 0x2
 _EXTENDED = {BROWSER_BACK, *KEYS.values()}  # keys Windows marks as "extended"
