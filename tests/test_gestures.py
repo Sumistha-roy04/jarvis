@@ -46,9 +46,9 @@ def test_holding_a_fist_toggles_play_pause_once_per_cooldown() -> None:
 
 
 def test_losing_the_hand_resets_a_gesture_in_progress() -> None:
-    frames: list[Hand | None] = [Hand(FIST, 0.5, 0.5) for _ in range(8)]
+    frames: list[Hand | None] = [Hand(VICTORY, 0.5, 0.5) for _ in range(8)]
     frames += [None]
-    frames += [Hand(FIST, 0.5, 0.5) for _ in range(8)]
+    frames += [Hand(VICTORY, 0.5, 0.5) for _ in range(8)]
     assert play(frames) == []  # never held the sign long enough in one go
 
 
@@ -125,3 +125,8 @@ def test_a_still_open_palm_for_a_second_skips_the_ad() -> None:
 def test_a_moving_open_palm_never_skips_the_ad() -> None:
     drifting = [palm(0.2 + i * 0.02) for i in range(30)]  # slow slide across
     assert "skip_ad" not in play(drifting)
+
+
+def test_a_quick_open_then_close_is_enough_for_play_pause() -> None:
+    frames = [palm(0.5)] * 3 + [Hand(FIST, 0.5, 0.5) for _ in range(6)]  # fist for 0.4 s
+    assert play(frames) == ["play_pause"]

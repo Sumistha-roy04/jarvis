@@ -143,6 +143,8 @@ def make_system_tool(
 
         path = (pictures or Path.home() / "Pictures") / f"Jarvis-{now():%Y%m%d-%H%M%S}.png"
         if action == "skip_ad":
+            if "YouTube" not in window_title():
+                return "Skip ad only works when a YouTube window is in front."
             try:
                 found = skip_ad()
             except Exception as error:  # UI Automation can fail on unusual windows
