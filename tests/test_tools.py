@@ -360,12 +360,12 @@ def test_media_actions_press_one_media_key() -> None:
     assert keys == [((0xB3,), 1), ((0xB0,), 1), ((0xB1,), 1), ((0xAD,), 1)]
 
 
-def test_in_front_of_youtube_next_and_previous_use_youtube_shortcuts() -> None:
+def test_in_front_of_youtube_media_actions_use_youtube_shortcuts() -> None:
     keys: list[tuple[tuple[int, ...], int]] = []
     tool = system_tool([], keys=keys, title="Lofi beats - YouTube - Google Chrome")
     for action in ("next_track", "previous_track", "play_pause"):
         tool.run(action=action)
-    assert keys == [((0x10, 0x4E), 1), ((0xA6,), 1), ((0xB3,), 1)]  # Shift+N, Browser Back
+    assert keys == [((0x10, 0x4E), 1), ((0xA6,), 1), ((0x4B,), 1)]  # Shift+N, Back, K
 
 
 def test_skip_ad_presses_the_skip_button_when_there_is_one() -> None:
