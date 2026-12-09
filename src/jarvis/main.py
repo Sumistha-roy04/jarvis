@@ -10,6 +10,7 @@ uv run jarvis autostart on   # start hidden at every Windows login (off to undo)
 
 import argparse
 import logging
+import queue
 import sys
 import threading
 import time
@@ -112,22 +113,46 @@ def start_warm_up(agent: Agent) -> threading.Thread:
     return thread
 
 
-def start_gestures(on_wake: Callable[[], None], settings: Settings, show: bool = False) -> None:
-    """Watch the webcam on a background thread; laptop gestures act at once."""
-    from jarvis.gestures.camera import watch_hands
+def laptop_worker(say: Callable[[str], None] = print) -> Callable[[str], None]:
+    """Run gesture actions on their own thread, one after another.
+
+    Some actions are slow (looking for YouTube's Skip button can take a
+    second or two). If the camera thread ran them itself, it would stop
+    watching your hand meanwhile, and a fist made during that time would be
+    missed. So the camera only drops the action in a queue and goes straight
+    back to watching.
+    """
     from jarvis.tools.system import make_system_tool
 
     laptop = make_system_tool()
+    jobs: queue.Queue[str] = queue.Queue()
+
+    def work() -> None:
+        while True:
+            action = jobs.get()
+            try:
+                result = laptop.run(action=action)
+                if action == "skip_ad":
+                    say(f"({result})")
+            except Exception as error:  # one failed action must not stop the worker
+                say(f"(gesture failed: {error})")
+
+    threading.Thread(target=work, daemon=True).start()
+    return jobs.put
+
+
+def start_gestures(on_wake: Callable[[], None], settings: Settings, show: bool = False) -> None:
+    """Watch the webcam on a background thread; laptop gestures act at once."""
+    from jarvis.gestures.camera import watch_hands
+
+    do = laptop_worker()
 
     def on_action(action: str) -> None:
         if action == "wake":
             on_wake()
             return
         print(f"(gesture: {action.replace('_', ' ')})")
-        try:
-            laptop.run(action=action)
-        except Exception as error:  # one failed key press must not stop the camera
-            print(f"(gesture failed: {error})")
+        do(action)
 
     thread = threading.Thread(
         target=watch_hands,
@@ -141,14 +166,13 @@ def start_gestures(on_wake: Callable[[], None], settings: Settings, show: bool =
 def run_gestures(settings: Settings, show: bool) -> int:
     """`jarvis gestures`: only the hand controls, with an optional camera preview."""
     from jarvis.gestures.camera import watch_hands
-    from jarvis.tools.system import make_system_tool
 
-    laptop = make_system_tool()
+    do = laptop_worker()
 
     def on_action(action: str) -> None:
         print(f"gesture: {action.replace('_', ' ')}")
         if action != "wake":
-            laptop.run(action=action)
+            do(action)
 
     watch_hands(on_action, settings.data_dir / "models", show=show)
     return 0

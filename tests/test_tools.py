@@ -369,8 +369,13 @@ def test_in_front_of_youtube_next_and_previous_use_youtube_shortcuts() -> None:
 
 
 def test_skip_ad_presses_the_skip_button_when_there_is_one() -> None:
-    assert system_tool([]).run(action="skip_ad") == "Skipped the ad."
-    assert "no Skip button" in system_tool([], skip_button=False).run(action="skip_ad")
+    yt = "Song - YouTube - Google Chrome"
+    assert system_tool([], title=yt).run(action="skip_ad") == "Skipped the ad."
+    assert "no Skip button" in system_tool([], title=yt, skip_button=False).run(action="skip_ad")
+
+
+def test_skip_ad_does_nothing_slow_when_youtube_is_not_in_front() -> None:
+    assert "YouTube window" in system_tool([], title="Notepad").run(action="skip_ad")
 
 
 def test_screenshot_path_is_safely_quoted() -> None:

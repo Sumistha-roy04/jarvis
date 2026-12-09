@@ -14,7 +14,7 @@ The rules:
 - Thumb up / thumb down, held                      -> "volume_up" / "volume_down" (repeats)
 - Peace sign (two fingers) held for a moment       -> "next_track"
 - One finger pointing up, held for a moment        -> "previous_track"
-- Fist held for a moment                           -> "play_pause"
+- Fist (close your hand for a moment)             -> "play_pause"
 - Open palm held still for a second ("stop!")      -> "skip_ad"
 """
 
@@ -35,6 +35,7 @@ WAVE_MIN_STEP = 0.06  # ignore movements smaller than 6% of the picture
 THUMB_HOLD = 0.3  # hold a thumb up/down this long for the first volume step...
 THUMB_REPEAT = 0.6  # ...then one more step this often while you keep holding it
 SIGN_HOLD = 0.6  # hold a sign this long so a hand passing through doesn't count
+FIST_HOLD = 0.3  # a fist is quick: open your hand, close it, done
 # Signs you hold still, and what each one does.
 SIGNS = {FIST: "play_pause", VICTORY: "next_track", POINTING: "previous_track"}
 PALM_HOLD = 1.0  # an open palm must be held a full second...
@@ -124,4 +125,5 @@ class GestureInterpreter:
         held = now - self._sign[1]
         if gesture == OPEN_PALM:
             return "skip_ad" if held >= PALM_HOLD else None
-        return SIGNS[gesture] if held >= SIGN_HOLD else None
+        needed = FIST_HOLD if gesture == FIST else SIGN_HOLD
+        return SIGNS[gesture] if held >= needed else None
