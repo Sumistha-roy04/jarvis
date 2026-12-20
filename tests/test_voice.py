@@ -703,3 +703,93 @@ def test_confident_text_drops_guesses_made_in_noise() -> None:
     ]
     assert confident_text(segments) == "Hello Jarvis, play music."
     assert confident_text(segments[:2]) == ""
+
+
+# ----- recording your voice for fine-tuning -----
+
+
+def test_sentences_are_unique_and_cover_the_wake_word() -> None:
+    from jarvis.voice.training import SENTENCES
+
+    assert len(SENTENCES) == len(set(SENTENCES)) >= 100
+    assert sum("Jarvis" in sentence for sentence in SENTENCES) >= 15
+
+
+def test_wav_round_trip_keeps_the_sound(tmp_path: Path) -> None:
+    from jarvis.voice.training import read_wav, write_wav
+
+    audio = np.sin(np.linspace(0, 100, 16_000)).astype(np.float32) * 0.5
+    write_wav(tmp_path / "a.wav", np.append(audio, [2.0, -2.0]).astype(np.float32))
+    back = read_wav(tmp_path / "a.wav")
+    assert back.size == audio.size + 2
+    assert np.allclose(back[:-2], audio, atol=1e-4)
+    assert back[-2] == pytest.approx(1.0) and back[-1] == pytest.approx(-1.0)  # clipped
+
+
+def test_metadata_round_trip_and_pending(tmp_path: Path) -> None:
+    from jarvis.voice.training import Clip, load_clips, next_file_name, pending, save_clips
+
+    assert load_clips(tmp_path) == []
+    assert next_file_name([]) == "clips/0001.wav"
+    clips = [Clip("clips/0001.wav", "Hello, Jarvis.", 'hello "service"')]
+    save_clips(tmp_path, clips)
+    assert load_clips(tmp_path) == clips
+    assert pending(("Hello, Jarvis.", "Open YouTube."), clips) == ["Open YouTube."]
+    assert next_file_name(clips) == "clips/0002.wav"
+
+
+class FakeRecorderIO:
+    def __init__(self, keys: list[str], recordings: list[Audio | None]) -> None:
+        self.keys = keys
+        self.recordings = recordings
+        self.output: list[str] = []
+
+    def ask(self, _prompt: str) -> str:
+        return self.keys.pop(0)
+
+    def record(self) -> Audio | None:
+        return self.recordings.pop(0)
+
+
+def test_record_session_saves_redoes_skips_and_resumes(tmp_path: Path) -> None:
+    import zipfile
+
+    from jarvis.voice.record_voice import Recorder, record_session
+    from jarvis.voice.training import load_clips, read_wav
+
+    second = np.full(16_000, 0.1, dtype=np.float32)
+    sentences = ("Hello Jarvis.", "Open YouTube.", "Volume up.")
+    fake = FakeRecorderIO(
+        # 1st: record, nothing heard -> try again, record, redo, record, keep.
+        # 2nd: skip. 3rd: quit.
+        keys=["", "", "r", "", "s", "q"],
+        recordings=[None, second, second * 2],
+    )
+    io = Recorder(
+        ask=fake.ask,
+        record=fake.record,
+        transcribe=lambda _a: "hello service",
+        say=fake.output.append,
+    )
+    folder = tmp_path / "voice"
+    assert record_session(folder, io, sentences) == 1
+    clips = load_clips(folder)
+    assert [(c.file_name, c.text, c.heard) for c in clips] == [
+        ("clips/0001.wav", "Hello Jarvis.", "hello service")
+    ]
+    assert np.allclose(
+        read_wav(folder / "clips/0001.wav"),
+        0.2,
+        atol=1e-3,
+    )  # the redo was kept, not the first take
+    with zipfile.ZipFile(tmp_path / "voice-dataset.zip") as archive:
+        assert sorted(archive.namelist()) == ["clips/0001.wav", "metadata.csv"]
+    assert "2 sentences left" in fake.output[-1]
+
+    # Running again starts at the first sentence that is still missing.
+    fake2 = FakeRecorderIO(keys=["", ""], recordings=[second])
+    io2 = Recorder(ask=fake2.ask, record=fake2.record, say=fake2.output.append)
+    assert record_session(folder, io2, sentences[:2]) == 1
+    assert any('"Open YouTube."' in line for line in fake2.output)
+    assert [c.file_name for c in load_clips(folder)] == ["clips/0001.wav", "clips/0002.wav"]
+    assert "All done" in fake2.output[-1]
