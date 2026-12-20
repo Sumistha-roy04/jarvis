@@ -6,6 +6,7 @@ uv run jarvis voice    # talk: press Enter, then speak
 uv run jarvis voice --wake   # hands-free: say "Hey Jarvis, ..."
 uv run jarvis voice --wake --orb   # ...and show the glowing orb on screen
 uv run jarvis autostart on   # start hidden at every Windows login (off to undo)
+uv run jarvis record-voice   # record your voice to fine-tune Whisper on it
 """
 
 import argparse
@@ -328,6 +329,42 @@ def run_mic_test(settings: Settings) -> int:
         return 0
 
 
+def run_record_voice(settings: Settings) -> int:
+    """`jarvis record-voice`: read sentences aloud, saved in data/voice for fine-tuning."""
+    from jarvis.voice.record_voice import Recorder, record_session
+    from jarvis.voice.recorder import Audio, Microphone, SilenceDetector
+    from jarvis.voice.stt import Transcriber
+    from jarvis.voice.vad import load_voice_detector
+
+    print(f"Loading speech model '{settings.whisper_model}' to show what it hears today...")
+    # No hint prompt here on purpose: we want to see what Whisper hears on its own.
+    transcribe = Transcriber(settings.whisper_model, beam_size=5)
+    mic = Microphone()
+    mic.is_speech = load_voice_detector()
+    print("Measuring room noise, please stay quiet for a moment...")
+    threshold = settings.mic_threshold or mic.calibrate()
+
+    def record() -> Audio | None:
+        # A longer pause than in voice mode, so a breath mid-sentence doesn't cut you off.
+        return mic.record(
+            SilenceDetector(threshold=threshold, silence_seconds=1.5, max_seconds=20.0),
+            flush=True,  # forget sounds from before you pressed Enter (like the key click)
+        )
+
+    def play(audio: Audio) -> None:
+        import sounddevice as sd
+
+        sd.play(audio, 16_000)
+        sd.wait()
+
+    io = Recorder(ask=input, record=record, transcribe=transcribe, play=play)
+    try:
+        record_session(settings.data_dir / "voice", io)
+    except (KeyboardInterrupt, EOFError):
+        print("\nStopped. Everything recorded so far is saved; run the command again to go on.")
+    return 0
+
+
 def manage_contacts(settings: Settings, extra: list[str]) -> int:
     """`jarvis contact add Mom +91...`, `jarvis contact remove Mom`, `jarvis contact list`."""
     from jarvis.tools.contacts import ContactBook
@@ -376,7 +413,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
     parser.add_argument(
         "command",
-        choices=["doctor", "chat", "voice", "autostart", "mic-test", "contact", "gestures"],
+        choices=[
+            "doctor",
+            "chat",
+            "voice",
+            "autostart",
+            "mic-test",
+            "contact",
+            "gestures",
+            "record-voice",
+        ],
         help="what to run",
     )
     parser.add_argument(
@@ -417,6 +463,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_mic_test(settings)
     if args.command == "gestures":
         return run_gestures(settings, show=args.show)
+    if args.command == "record-voice":
+        return run_record_voice(settings)
     logging.basicConfig(
         level=settings.log_level.upper(), format="%(levelname)s %(name)s: %(message)s"
     )
