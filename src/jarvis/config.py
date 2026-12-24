@@ -43,6 +43,12 @@ class Settings(BaseSettings):
         False  # control Jarvis with hand gestures too (needs: uv sync --extra gestures)
     )
     call_app: str = "whatsapp"  # how "call Mom" calls: "whatsapp" or "phone" (Phone Link)
+    # Your city, for the weather in the daily briefing ("Good morning, Jarvis"), e.g. Kolkata.
+    home_city: str = ""
+
+    @property
+    def reminders_path(self) -> Path:
+        return self.data_dir / "reminders.json"
 
     @property
     def contacts_path(self) -> Path:
