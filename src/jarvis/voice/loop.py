@@ -27,13 +27,16 @@ def voice_chat(
     next_request: RequestSource,
     speak: Callable[[str], None],
     on_state: OnState | None = None,
+    speaker: BackgroundSpeaker | None = None,
 ) -> int:
     """Get a request (push-to-talk or wake word), answer it out loud, repeat.
 
-    `on_state` hears what Jarvis is doing, for the on-screen orb.
+    `on_state` hears what Jarvis is doing, for the on-screen orb. Pass your own
+    `speaker` to share it with other threads (reminders speak through it too, so
+    two voices never talk over each other: the queue puts them in line).
     """
     show = on_state or (lambda _state: None)
-    speaker = BackgroundSpeaker(speak)
+    speaker = speaker or BackgroundSpeaker(speak)
 
     def say_now(text: str) -> None:
         speaker.say(text)

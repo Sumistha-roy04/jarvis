@@ -12,8 +12,10 @@ only open-ended questions go to the big model.
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
+from jarvis.core.when import parse_duration, parse_when
 from jarvis.tools.apps import find_app
 
 # Well-known websites that can be opened by name.
@@ -64,12 +66,74 @@ _FILLER_START = re.compile(
 _FILLER_END = re.compile(r"( (please|for me|on my (laptop|computer|pc)|now|right now))+$")
 
 
+# Words that can start a time phrase: "in 10 minutes", "at 5 pm", "tomorrow at 9".
+_TIME_START = re.compile(
+    r" (?=(in|after|at|by|tomorrow|tonight|today|this) )| (?=(tomorrow|tonight)$)"
+)
+
+_TIMER = (
+    re.compile(r"^(set|start|put on|make)( me)?( a| the)? timer (for|of) (?P<d>.+)$"),
+    re.compile(r"^(set |start )?(me )?(a |an )?(?P<d>.+?) timer$"),
+    re.compile(r"^timer (for )?(?P<d>.+)$"),
+)
+_LIST_REMINDERS = re.compile(
+    r"^((what are|list|show|read|tell me)( me)? )?(all )?(my |the )?(reminders|timers)$"
+    r"|^(what|which) (reminders|timers) do i have$|^do i have any (reminders|timers)$"
+    r"|^how (much|long) (time )?is left( on (the|my) timer)?$"
+)
+_CANCEL = re.compile(
+    r"^(cancel|delete|remove|clear|stop)( all)?( of)?( my| the)? (?P<which>reminders?|timers?)$"
+)
+_CANCEL_ONE = re.compile(r"^(cancel|delete|remove)( the| my)? reminder (to|about|for) (?P<w>.+)$")
+_BRIEFING = re.compile(
+    r"^(good morning|morning)( jarvis)?$"
+    r"|^((give|read|tell) me )?(my |the |today's )?(daily |morning )?briefing$"
+    r"|^brief me$|^what's my day( look like)?$|^how does my day look$"
+)
+
+
 @dataclass(frozen=True)
 class Command:
     """A recognised command: which tool to run, with which arguments."""
 
     tool: str
     arguments: dict[str, Any] = field(default_factory=dict)
+
+
+def reminder_command(said: str) -> Command | None:
+    """'remind me to X in 10 minutes', 'remind me at 5 pm to X', timers, lists, briefing."""
+    if _BRIEFING.match(said):
+        return Command("daily_briefing")
+    if _LIST_REMINDERS.match(said):
+        return Command("manage_reminders", {"action": "list"})
+    if cancel := _CANCEL.match(said):
+        which = cancel["which"].rstrip("s") + "s"
+        return Command("manage_reminders", {"action": "cancel", "which": which})
+    if cancel_one := _CANCEL_ONE.match(said):
+        return Command("manage_reminders", {"action": "cancel", "which": cancel_one["w"]})
+    for pattern in _TIMER:
+        timer = pattern.match(said)
+        if timer and parse_duration(timer["d"]) is not None:
+            return Command("set_reminder", {"when": timer["d"], "text": ""})
+
+    rest = re.sub(r"^remind me ", "", said)
+    if rest == said:
+        return None
+    # The time can be at the end ("remind me to X at 5 pm") or at the start
+    # ("remind me in 10 minutes to X"). The text itself may contain "in" or "at"
+    # ("check the oven in the kitchen in 10 minutes"), so try each place the time
+    # could start and keep the first one that really reads as a time.
+    now = datetime.now()
+    for split in _TIME_START.finditer(rest):
+        what, when = rest[: split.start()], rest[split.end() :]
+        if parse_when(when, now) is not None:
+            text = re.sub(r"^(to|about|that|of) ", "", what)
+            if text:
+                return Command("set_reminder", {"when": when, "text": text})
+    first = re.match(r"^(?P<when>.+?) (to|about|that) (?P<what>.+)$", rest)
+    if first and parse_when(first["when"], now) is not None:
+        return Command("set_reminder", {"when": first["when"], "text": first["what"]})
+    return None
 
 
 def tidy(text: str) -> str:
@@ -85,6 +149,10 @@ def match_command(text: str) -> Command | None:
     said = tidy(text)
     if not said:
         return None
+
+    reminder = reminder_command(said)
+    if reminder:
+        return reminder
 
     # "search youtube for X", "search on youtube X", "search X on youtube", "youtube search X"
     search = (

@@ -43,6 +43,8 @@
 | **Memory** | Conversation history and saved facts in a local SQLite database |
 | **Answers** | Time, calculator, weather (Open-Meteo), web search (DuckDuckGo) and Wikipedia |
 | **Laptop control** | Play YouTube, open apps and websites, change the volume, control media, take screenshots, lock the screen |
+| **Reminders and timers** | "Remind me to call Mom at 5 pm", "Set a timer for 10 minutes". Saved on disk, so they survive a restart |
+| **Daily briefing** | "Good morning, Jarvis" tells you the time, date, weather and today's reminders |
 | **Calls** | "Call Mom" opens WhatsApp or Windows Phone Link for a saved contact |
 | **Hand gestures** | Optional webcam controls: wave to wake, thumb up or down for volume, fist to pause, peace sign for the next song |
 | **On-screen orb** | Shows whether Jarvis is listening, thinking or speaking |
@@ -116,6 +118,8 @@ uv run jarvis doctor
 
 **Things to try:** "What's the weather in Kolkata?", "What is 18% of 2450?", "Who was Rabindranath Tagore?", "Search the latest news about ISRO", "Play lo-fi music on YouTube", "Open Notepad", "Take a screenshot".
 
+**Reminders and timers:** "Remind me to drink water in 20 minutes", "Remind me tomorrow at 9 am to submit the form", "Set a timer for 5 minutes", "What are my reminders?", "How much time is left?", "Cancel the timer", "Good morning, Jarvis" (your daily briefing). Jarvis says the reminder out loud when it is due. If Jarvis was off at that moment, it tells you about it as soon as it starts again.
+
 **In text chat:** `/remember my exam is on Friday`, `/facts`, `/forget 1`, `/clear`, `/tools` and `/help`.
 
 ## 🔐 Settings
@@ -131,8 +135,9 @@ Everything is optional. Copy [`.env.example`](.env.example) to `.env` to change 
 | `JARVIS_SILENCE_SECONDS` | `1.0` | How long a pause ends your turn |
 | `JARVIS_SPEECH_RATE` | `180` | Speaking speed in words per minute |
 | `JARVIS_CALL_APP` | `whatsapp` | `whatsapp` or `phone` |
+| `JARVIS_HOME_CITY` | empty | Your city, for the weather in the daily briefing, e.g. `Kolkata` |
 | `JARVIS_GESTURES` | `false` | Turn on hand gestures in voice mode |
-| `JARVIS_DATA_DIR` | `data` | Where the memory database lives |
+| `JARVIS_DATA_DIR` | `data` | Where the memory database, contacts and reminders live |
 
 ## 🎙️ Teach Jarvis your voice
 
@@ -199,6 +204,7 @@ jarvis/
 - ✅ Wake word, streaming voice answers and the orb
 - ✅ Hand gestures, contacts and start at login
 - ✅ Whisper fine-tuning on your own voice
+- ✅ Reminders, timers and a spoken daily briefing
 
 **Planned**
 - 🔲 Web chat interface (FastAPI)

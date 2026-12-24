@@ -23,6 +23,7 @@ from jarvis.core.agent import Agent
 from jarvis.core.llm import OllamaClient, OllamaError, describe_stats
 from jarvis.memory.store import MemoryStore
 from jarvis.tools import default_tools
+from jarvis.tools.reminders import ReminderStore, ReminderWatcher
 
 HELP_TEXT = """Commands:
   /remember <fact>   save a fact, e.g. /remember my exam is on Friday
@@ -185,8 +186,10 @@ def run_voice(
     wake: bool = False,
     orb: bool = False,
     gestures: bool = False,
+    reminders: ReminderStore | None = None,
 ) -> int:
     """Load the voice parts (slow the first time: Whisper downloads its models)."""
+    from jarvis.voice.background import BackgroundSpeaker
     from jarvis.voice.heard_log import logged
     from jarvis.voice.loop import voice_chat
     from jarvis.voice.recorder import Audio, Microphone, SilenceDetector
@@ -279,7 +282,16 @@ def run_voice(
         source = push_to_talk(
             listen, transcribe, on_state=on_state or (lambda _state: None), flush=mic.flush
         )
-    return voice_chat(agent, source, speak=Speaker(settings.speech_rate), on_state=on_state)
+    speak = Speaker(settings.speech_rate)
+    speaker = BackgroundSpeaker(speak)
+    if reminders is not None:
+        # Reminders are spoken through the same speaker as answers, so they wait their turn.
+        def announce(message: str) -> None:
+            print(f"jarvis > {message}")
+            speaker.say(message)
+
+        ReminderWatcher(reminders, announce).start()
+    return voice_chat(agent, source, speak=speak, on_state=on_state, speaker=speaker)
 
 
 def run_mic_test(settings: Settings) -> int:
@@ -473,8 +485,15 @@ def main(argv: list[str] | None = None) -> int:
         return doctor(client, settings.model)
 
     memory = MemoryStore(settings.db_path)
+    reminders = ReminderStore(settings.reminders_path)
     try:
-        tools = default_tools(memory, settings.contacts_path, settings.call_app)
+        tools = default_tools(
+            memory,
+            settings.contacts_path,
+            settings.call_app,
+            reminders=reminders,
+            home_city=settings.home_city,
+        )
         agent = Agent(client, memory, tools=tools, history_limit=settings.history_limit)
         if args.command == "voice":
             return run_voice(
@@ -483,8 +502,10 @@ def main(argv: list[str] | None = None) -> int:
                 wake=args.wake,
                 orb=args.orb,
                 gestures=args.gestures or settings.gestures,
+                reminders=reminders,
             )
         start_warm_up(agent)
+        ReminderWatcher(reminders, lambda message: print(f"\njarvis > {message}")).start()
         return chat(agent, memory, tools.names())
     finally:
         memory.close()

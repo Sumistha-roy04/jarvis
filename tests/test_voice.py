@@ -793,3 +793,16 @@ def test_record_session_saves_redoes_skips_and_resumes(tmp_path: Path) -> None:
     assert any('"Open YouTube."' in line for line in fake2.output)
     assert [c.file_name for c in load_clips(folder)] == ["clips/0001.wav", "clips/0002.wav"]
     assert "All done" in fake2.output[-1]
+
+
+def test_voice_chat_can_share_its_speaker() -> None:
+    """Reminders speak through the same queue as answers, so voices never overlap."""
+    from jarvis.voice.background import BackgroundSpeaker
+
+    spoken: list[str] = []
+    shared = BackgroundSpeaker(spoken.append)
+    shared.say("Reminder: stretch.")  # e.g. from the reminder thread
+    agent = Agent(FakeModel(), MemoryStore(":memory:"))
+    source = push_to_talk(lambda: None, transcribe=lambda _a: "", wait_for_turn=lambda: "q")
+    assert voice_chat(agent, source, speak=lambda _t: None, speaker=shared) == 0
+    assert spoken == ["Reminder: stretch.", "Jarvis online."]
